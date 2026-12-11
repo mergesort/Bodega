@@ -73,6 +73,7 @@ extension StorageEngine {
     /// - Returns: An array of the `[Data]` contained in a ``StorageEngine``.
     public func readAllData() async throws -> [Data] {
         let allKeys = try await self.allKeys()
+
         return try await self.read(keys: allKeys)
     }
 
@@ -87,18 +88,20 @@ extension StorageEngine {
     /// - Returns: An array of the `[Data]` and it's associated `CacheKey`s contained in a directory.
     public func readAllDataAndKeys() async throws -> [(key: CacheKey, data: Data)] {
         let allKeys = try await self.allKeys()
+
         return try await self.readDataAndKeys(keys: allKeys)
     }
-    
+
     /// Filters the provided keys to return only the ones that exist in the engine
     /// - Parameter keys: The list of keys to check for existence.
     /// - Returns: An array of keys that exist. This value is always a subset of the `keys` passed in.
     public func keysExist(_ keys: [CacheKey]) async throws -> [CacheKey] {
         let allKeys = try await self.allKeys()
         let keySet = Set(allKeys)
+
         return keys.filter({ keySet.contains($0) })
     }
-    
+
     /// Read the number of keys located in the ``StorageEngine``.
     /// - Returns: The number of keys located in the ``StorageEngine``
     public func keyCount() async throws -> Int {
