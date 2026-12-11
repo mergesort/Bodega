@@ -16,12 +16,15 @@ final class StorageEngineTests: XCTestCase {
 
 			let missing = try await storage.read(key: key)
 			XCTAssertNil(missing)
+
 			try await storage.write(original, key: key)
 			let saved = try await storage.read(key: key)
 			XCTAssertEqual(saved, original)
+
 			try await storage.write(replacement, key: key)
 			let updated = try await storage.read(key: key)
 			XCTAssertEqual(updated, replacement)
+
 			let count = try await storage.keyCount()
 			XCTAssertEqual(count, 1)
 		}
@@ -37,11 +40,14 @@ final class StorageEngineTests: XCTestCase {
 			try await storage.write([])
 			let emptyCount = try await storage.keyCount()
 			XCTAssertEqual(emptyCount, 0)
+
 			try await storage.write(rows)
 			let count = try await storage.keyCount()
 			XCTAssertEqual(count, rows.count)
+
 			let allKeys = try await storage.allKeys()
 			XCTAssertEqual(allKeys.map(\.value).sorted(), rows.map(\.key.value))
+
 			let selected = try await storage.read(keys: keys)
 			let selectedRecords = try await storage.readDataAndKeys(keys: keys)
 			if engine == .disk {
@@ -66,11 +72,13 @@ final class StorageEngineTests: XCTestCase {
 			XCTAssertFalse(exists)
 			let initiallyPresent = try await storage.keysExist([key, missing])
 			XCTAssertTrue(initiallyPresent.isEmpty)
+
 			try await storage.write(rows)
 			let existsAfterWrite = try await storage.keyExists(key)
 			XCTAssertTrue(existsAfterWrite)
 			let present = try await storage.keysExist([key, missing])
 			XCTAssertEqual(present, [key])
+
 			try await storage.remove(key: missing)
 			self.assertRecords(try await storage.readAllDataAndKeys(), equalTo: rows)
 
@@ -79,6 +87,7 @@ final class StorageEngineTests: XCTestCase {
 			XCTAssertFalse(existsAfterRemoval)
 			let removed = try await storage.read(key: key)
 			XCTAssertNil(removed)
+
 			try await storage.remove(keys: [rows[1].key, rows[2].key])
 			self.assertRecords(try await storage.readAllDataAndKeys(), equalTo: [rows[3]])
 
@@ -98,6 +107,7 @@ final class StorageEngineTests: XCTestCase {
 			XCTAssertNil(initialCreation)
 			let initialUpdate = try await storage.updatedAt(key: key)
 			XCTAssertNil(initialUpdate)
+
 			try await storage.write(Data("original".utf8), key: key)
 			let createdDate = try await storage.createdAt(key: key)
 			let created = try XCTUnwrap(createdDate)
@@ -147,8 +157,11 @@ final class StorageEngineTests: XCTestCase {
 		try await storage.write(bytes, key: key)
 
 		let knownAccessTime = Date(timeIntervalSince1970: 1_000_000_000)
-		let times = [timeval(tv_sec: Int(knownAccessTime.timeIntervalSince1970), tv_usec: 0),
-		             timeval(tv_sec: Int(Date().timeIntervalSince1970), tv_usec: 0)]
+		let times = [
+			timeval(tv_sec: Int(knownAccessTime.timeIntervalSince1970), tv_usec: 0),
+			timeval(tv_sec: Int(Date().timeIntervalSince1970), tv_usec: 0)
+		]
+
 		try file.withUnsafeFileSystemRepresentation { path in
 			guard let path else { throw CocoaError(.fileWriteInvalidFileName) }
 
@@ -156,13 +169,15 @@ final class StorageEngineTests: XCTestCase {
 				throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
 			}
 		}
+
 		let initialAccess = try await storage.lastAccessed(key: key)
 		XCTAssertEqual(initialAccess, knownAccessTime)
 
 		let saved = try await storage.read(key: key)
 		XCTAssertEqual(saved, bytes)
 		let afterRead = try await storage.lastAccessed(key: key)
-		let filesystemDate = try URL(fileURLWithPath: file.path).resourceValues(forKeys: [.contentAccessDateKey]).contentAccessDate
+		let filesystemDate = try URL(fileURLWithPath: file.path)
+			.resourceValues(forKeys: [.contentAccessDateKey]).contentAccessDate
 		XCTAssertNotNil(afterRead)
 		XCTAssertEqual(afterRead, filesystemDate)
 	}
@@ -211,6 +226,7 @@ private extension StorageEngineTests {
 
 	func fileSize(at url: URL) throws -> Int64 {
 		let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+
 		return try XCTUnwrap(attributes[.size] as? NSNumber).int64Value
 	}
 
