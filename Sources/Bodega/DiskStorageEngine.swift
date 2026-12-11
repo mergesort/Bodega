@@ -92,6 +92,7 @@ public actor DiskStorageEngine: StorageEngine {
     /// - Returns: An array of the `[Data]` contained on disk.
     public func readAllData() async throws -> [Data] {
         let allKeys = try self.allKeys()
+
         return try await self.read(keys: allKeys)
     }
 
@@ -106,6 +107,7 @@ public actor DiskStorageEngine: StorageEngine {
     /// - Returns: An array of the `[Data]` and it's associated `CacheKey`s contained in a directory.
     public func readAllDataAndKeys() async throws -> [(key: CacheKey, data: Data)] {
         let allKeys = try self.allKeys()
+
         return try await self.readDataAndKeys(keys: allKeys)
     }
 
@@ -221,9 +223,10 @@ private extension DiskStorageEngine {
 
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
     }
-    
+
     static func isMissingFile(_ error: any Error) -> Bool {
         let error = error as NSError
+
         return error.domain == NSCocoaErrorDomain
             && (error.code == CocoaError.fileNoSuchFile.rawValue || error.code == CocoaError.fileReadNoSuchFile.rawValue)
     }
