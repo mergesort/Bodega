@@ -65,6 +65,7 @@ public actor ObjectStorage<Object: Codable> {
     /// and an `[]` if there are no `Object`s matching the `keys` passed in.
     public func objects(forKeys keys: [CacheKey]) async throws -> [Object] {
         let dataItems = try await self.storage.read(keys: keys)
+
         return try dataItems.map({ try self.decoder.decode(Object.self, from: $0) })
     }
 
@@ -95,6 +96,7 @@ public actor ObjectStorage<Object: Codable> {
     /// - Returns: An array of `[Object]`s contained in a directory.
     public func allObjects() async throws -> [Object] {
         let dataItems = try await self.storage.readAllData()
+
         return try dataItems.map({ try self.decoder.decode(Object.self, from: $0) })
     }
 
@@ -109,6 +111,7 @@ public actor ObjectStorage<Object: Codable> {
     /// - Returns: An array of `Object`s and it's associated ``CacheKey``s contained in a directory.
     public func allObjectsAndKeys() async throws -> [(key: CacheKey, object: Object)] {
         let records = try await self.storage.readAllDataAndKeys()
+
         return try records.map({ (key: $0.key, object: try self.decoder.decode(Object.self, from: $0.data)) })
     }
 
