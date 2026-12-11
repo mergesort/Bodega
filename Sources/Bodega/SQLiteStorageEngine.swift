@@ -93,7 +93,7 @@ public actor SQLiteStorageEngine: StorageEngine {
     ///   multiple `Data` items with their associated keys at once.
     public func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) throws {
         guard !dataAndKeys.isEmpty else { return }
-        
+
         let values = dataAndKeys.map({[
             Self.expressions.keyRow <- $0.key.rawValue,
             Self.expressions.dataRow <- $0.data,
@@ -152,8 +152,10 @@ public actor SQLiteStorageEngine: StorageEngine {
             .limit(keys.count)
 
         return try self.connection.prepareRowIterator(query).map({ row in
-            (key: CacheKey(verbatim: try row.get(Self.expressions.keyRow)),
-             data: try row.get(Self.expressions.dataRow))
+            (
+                key: CacheKey(verbatim: try row.get(Self.expressions.keyRow)),
+                data: try row.get(Self.expressions.dataRow)
+            )
         })
     }
 
@@ -161,6 +163,7 @@ public actor SQLiteStorageEngine: StorageEngine {
     /// - Returns: An array of the `[Data]` contained in the database.
     public func readAllData() async throws -> [Data] {
         let query = Self.storageTable.select(Self.expressions.dataRow)
+
         return try self.connection.prepareRowIterator(query)
             .map({ try $0.get(Self.expressions.dataRow) })
     }
@@ -178,8 +181,10 @@ public actor SQLiteStorageEngine: StorageEngine {
         let query = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
 
         return try self.connection.prepareRowIterator(query).map({ row in
-            (key: CacheKey(verbatim: try row.get(Self.expressions.keyRow)),
-             data: try row.get(Self.expressions.dataRow))
+            (
+                key: CacheKey(verbatim: try row.get(Self.expressions.keyRow)),
+                data: try row.get(Self.expressions.dataRow)
+            )
         })
     }
 
@@ -225,7 +230,7 @@ public actor SQLiteStorageEngine: StorageEngine {
 
         return try self.connection.pluck(query) != nil
     }
-    
+
     /// Filters the provided keys to return only the ones that exist in the engine
     /// - Parameter keys: The list of keys to check for existence.
     /// - Returns: An array of keys that exist. This value is always a subset of the `keys` passed in.
@@ -252,6 +257,7 @@ public actor SQLiteStorageEngine: StorageEngine {
     /// - Returns: An array of the keys contained in a directory.
     public func allKeys() throws -> [CacheKey] {
         let query = Self.storageTable.select(Self.expressions.keyRow)
+
         return try self.connection.prepareRowIterator(query)
             .map({ CacheKey(verbatim: try $0.get(Self.expressions.keyRow)) })
     }
