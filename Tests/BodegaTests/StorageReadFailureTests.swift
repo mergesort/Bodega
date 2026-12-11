@@ -11,11 +11,14 @@ final class StorageReadFailureTests: XCTestCase {
 		let storage = try XCTUnwrap(SQLiteStorageEngine(directory: directory))
 		let key = CacheKey(verbatim: "saved")
 		try await self.assertMissingValues(in: storage, key: key)
+
 		let object = TestObject(value: "saved")
 		let bytes = try JSONEncoder().encode(object)
 		try await storage.write(bytes, key: key)
+
 		let saved = try await storage.read(key: key)
 		XCTAssertEqual(saved, bytes)
+
 		let objects = ObjectStorage<TestObject>(storage: storage)
 		let savedObject = try await objects.object(forKey: key)
 		XCTAssertEqual(savedObject, object)
@@ -52,6 +55,7 @@ final class StorageReadFailureTests: XCTestCase {
 		let objects = ObjectStorage<Int>(storage: engine)
 		let allObjects = try await objects.allObjects()
 		let keyedObjects = try await objects.allObjectsAndKeys()
+
 		XCTAssertEqual(concreteRecords.count, rowCount)
 		XCTAssertEqual(values.count, rowCount)
 		XCTAssertEqual(records.count, rowCount)
@@ -85,7 +89,10 @@ final class StorageReadFailureTests: XCTestCase {
 		let badKey = CacheKey(verbatim: "bad")
 		let bytes = Data("Keep the valid item.".utf8)
 		try await storage.write(bytes, key: goodKey)
-		try FileManager.default.createDirectory(at: directory.url.appendingPathComponent(badKey.value), withIntermediateDirectories: false)
+		try FileManager.default.createDirectory(
+			at: directory.url.appendingPathComponent(badKey.value),
+			withIntermediateDirectories: false
+		)
 
 		await self.assertThrows("read(key:)", operation: { _ = try await storage.read(key: badKey) })
 		// Disk uses StorageEngine's default read(keys:), which must not return a partial array.
@@ -125,6 +132,7 @@ final class StorageReadFailureTests: XCTestCase {
 		let savedBytes = try await engine.read(key: badKey)
 		XCTAssertEqual(savedBytes, corruptBytes)
 		try await engine.remove(key: badKey)
+
 		let recovered = try await storage.allObjects()
 		XCTAssertEqual(recovered, [object])
 	}
@@ -147,6 +155,7 @@ private extension StorageReadFailureTests {
 		let keys = try await storage.allKeys()
 		let createdAt = try await storage.createdAt(key: key)
 		let updatedAt = try await storage.updatedAt(key: key)
+
 		XCTAssertNil(data)
 		XCTAssertTrue(values.isEmpty)
 		XCTAssertTrue(keyedValues.isEmpty)
