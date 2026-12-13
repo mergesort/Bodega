@@ -59,6 +59,13 @@ final class StorageEngineTests: XCTestCase {
 			XCTAssertEqual(self.sorted(allData), self.sorted(rows.map(\.data)))
 			self.assertRecords(selectedRecords, equalTo: subset)
 			self.assertRecords(try await storage.readAllDataAndKeys(), equalTo: rows)
+
+			let replacements = self.rows(count: rows.count, byteCount: 2)
+
+			try await storage.write(replacements)
+			let updatedCount = try await storage.keyCount()
+			XCTAssertEqual(updatedCount, rows.count)
+			self.assertRecords(try await storage.readAllDataAndKeys(), equalTo: replacements)
 		}
 	}
 
@@ -173,13 +180,21 @@ final class StorageEngineTests: XCTestCase {
 		let initialAccess = try await storage.lastAccessed(key: key)
 		XCTAssertEqual(initialAccess, knownAccessTime)
 
+		let accessAfterQuery = try URL(fileURLWithPath: file.path)
+			.resourceValues(forKeys: [.contentAccessDateKey]).contentAccessDate
+		XCTAssertEqual(accessAfterQuery, knownAccessTime)
+
 		let saved = try await storage.read(key: key)
 		XCTAssertEqual(saved, bytes)
-		let afterRead = try await storage.lastAccessed(key: key)
+
 		let filesystemDate = try URL(fileURLWithPath: file.path)
 			.resourceValues(forKeys: [.contentAccessDateKey]).contentAccessDate
+		let afterRead = try await storage.lastAccessed(key: key)
 		XCTAssertNotNil(afterRead)
 		XCTAssertEqual(afterRead, filesystemDate)
+
+		let repeatedAccess = try await storage.lastAccessed(key: key)
+		XCTAssertEqual(repeatedAccess, afterRead)
 	}
 }
 
