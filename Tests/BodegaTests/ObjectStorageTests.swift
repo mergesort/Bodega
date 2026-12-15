@@ -1,335 +1,332 @@
-import XCTest
 @testable import Bodega
-
-// Testing an ObjectStorage instance that's backed by a SQLiteStorageEngine
-final class SQLiteStorageEngineBackedObjectStorageTests: ObjectStorageTests {
-    override func setUp() async throws {
-        storage = ObjectStorage(
-            storage: SQLiteStorageEngine(directory: .temporary(appendingPath: "SQLiteTests"))!
-        )
-
-        try await storage.removeAllObjects()
-    }
-
-    // Like most StorageEngines when a SQLiteStorageEngine rewrites data the createdAt does not change.
-    // This is in contrast to DiskStorage where we are overwriting a file
-    // and a new file with a new createdAt is created.
-    func testCreatedAtDate() async throws {
-        // Make sure the createdAt is nil if the key hasn't been stored
-        let initialCreatedAt = try await storage.createdAt(forKey: Self.testCacheKey)
-        XCTAssertNil(initialCreatedAt)
-
-        // Make sure the createdAt is in the right range if it has been stored
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let firstWriteDate = try await storage.createdAt(forKey: Self.testCacheKey)
-
-        try await Task.sleep(nanoseconds: 1_000_000)
-
-        // Make sure the createdAt date is not updated when the data is re-written
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let secondWriteDate = try await storage.createdAt(forKey: Self.testCacheKey)
-
-        XCTAssertEqual(firstWriteDate, secondWriteDate)
-    }
-}
-
-// Testing an ObjectStorage instance that's backed by a DiskStorageEngine
-final class DiskStorageEngineBackedObjectStorageTests: ObjectStorageTests {
-    override func setUp() async throws {
-        storage = ObjectStorage(
-            storage: DiskStorageEngine(directory: .temporary(appendingPath: "DiskStorageTests"))
-        )
-
-        try await storage.removeAllObjects()
-    }
-
-    // Unlike most StorageEngines when a DiskStorage rewrites data the createdAt changes.
-    // Since we are overwriting a file, a new file with a new createdAt is created.
-    func testCreatedAtDate() async throws {
-        // Make sure the createdAt is nil if the key hasn't been stored
-        let initialCreatedAt = try await storage.createdAt(forKey: Self.testCacheKey)
-        XCTAssertNil(initialCreatedAt)
-
-        // Make sure the createdAt is in the right range if it has been stored
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let firstWriteDate = try await storage.createdAt(forKey: Self.testCacheKey)
-
-        try await Task.sleep(nanoseconds: 1_000_000)
-
-        // Make sure the createdAt date is not updated when the data is re-written
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let secondWriteDate = try await storage.createdAt(forKey: Self.testCacheKey)
-
-        // DiskStorageEngine will overwrite the original data so unlike other engines
-        // a new `createdAt` will be generated on write.
-        XCTAssertNotEqual(firstWriteDate, secondWriteDate)
-    }
-}
+import XCTest
 
 class ObjectStorageTests: XCTestCase {
-    fileprivate var storage: ObjectStorage<CodableObject>!
+	fileprivate var storage: ObjectStorage<CodableObject>!
 
-    // You should run SQLiteStorageEngineBackedObjectStorageTests and DiskStorageEngineBackedObjectStorageTests
-    // but not ObjectStorageTests since it's only here for the purpose of shared code.
-    // Since this can run on it's own, instead what we do is pick one of the two storages at random
-    // and let the tests run, since they should pass anyhow as long as the storages work.
-    override func setUp() async throws {
-        let diskStorageEngine = DiskStorageEngine(directory: .temporary(appendingPath: "FileSystemTests"))
-        let sqliteStorageEngine = SQLiteStorageEngine(directory: .temporary(appendingPath: "SQLiteTests"))!
+	// XCTest runs the shared suite directly as well as through each engine-specific subclass.
+	override func setUp() async throws {
+		let diskStorageEngine = DiskStorageEngine(directory: .temporary(appendingPath: "FileSystemTests"))
 
-        storage = ObjectStorage(
-            storage: [diskStorageEngine, sqliteStorageEngine].randomElement()!
-        )
+		let sqliteStorageEngine = try XCTUnwrap(SQLiteStorageEngine(directory: .temporary(appendingPath: "SQLiteTests")))
 
-        try await storage.removeAllObjects()
-    }
+		let engines: [any StorageEngine] = [diskStorageEngine, sqliteStorageEngine]
 
-    func testWritingObjectSucceeds() async throws {
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let readObject: CodableObject? = try await storage.object(forKey: Self.testCacheKey)
+		let engine = try XCTUnwrap(engines.randomElement())
 
-        XCTAssertEqual(readObject, Self.testObject)
+		self.storage = ObjectStorage(storage: engine)
 
-        // Test overwriting an object
-        let updatedTestObject = CodableObject(value: "updated-value")
-        try await storage.store(updatedTestObject, forKey: Self.testCacheKey)
-        let updatedObject: CodableObject? = try await storage.object(forKey: Self.testCacheKey)
+		try await self.storage.removeAllObjects()
+	}
 
-        XCTAssertNotEqual(readObject, updatedObject)
-    }
+	func testWritingObjectSucceeds() async throws {
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let readObject = try await self.storage.object(forKey: Self.testCacheKey)
 
-    func testWritingObjectsAndKeysSucceeds() async throws {
-        try await storage.store(Self.storedKeysAndObjects)
+		XCTAssertEqual(readObject, Self.testObject)
 
-        let objectCount = try await storage.keyCount()
-        XCTAssertEqual(objectCount, 4)
+		let updatedTestObject = CodableObject(value: "updated-value")
 
-        let readKeysAndObjects: [(key: CacheKey, object: CodableObject)] = try await storage.allObjectsAndKeys()
-            .sorted(by: { $0.object.value < $1.object.value })
+		try await self.storage.store(updatedTestObject, forKey: Self.testCacheKey)
+		let updatedObject = try await self.storage.object(forKey: Self.testCacheKey)
 
-        XCTAssertEqual(Self.storedKeysAndObjects.map(\.key), readKeysAndObjects.map(\.key))
-        XCTAssertEqual(Self.storedKeysAndObjects.map(\.object), readKeysAndObjects.map(\.object))
-    }
+		XCTAssertNotEqual(readObject, updatedObject)
+	}
 
-    func testReadingObjectSucceeds() async throws {
-        // Read one object
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let readObject: CodableObject? = try await storage.object(forKey: Self.testCacheKey)
-        XCTAssertEqual(readObject, Self.testObject)
-    }
+	func testWritingObjectsAndKeysSucceeds() async throws {
+		try await self.storage.store(Self.storedKeysAndObjects)
 
-    func testReadingArrayOfObjectsSucceds() async throws {
-        try await self.writeObjectsToDisk(count: 10)
-        let keyCount = try await storage.keyCount()
-        XCTAssertEqual(keyCount, 10)
+		let objectCount = try await self.storage.keyCount()
 
-        // Read an array of objects
-        let objects: [CodableObject] = try await storage.objects(forKeys: [CacheKey(verbatim: "0"), CacheKey(verbatim: "1")])
-        let objectValues = objects.map(\.value)
+		XCTAssertEqual(objectCount, 4)
 
-        XCTAssertEqual(objectValues, [
-            "Value 0",
-            "Value 1"
-        ])
-    }
+		let readKeysAndObjects = try await self.storage.allObjectsAndKeys()
+			.sorted(by: { $0.object.value < $1.object.value })
 
-    func testReadingObjectsAndKeysSucceeds() async throws {
-        try await self.writeObjectsToDisk(count: 10)
+		XCTAssertEqual(Self.storedKeysAndObjects.map(\.key), readKeysAndObjects.map(\.key))
+		XCTAssertEqual(Self.storedKeysAndObjects.map(\.object), readKeysAndObjects.map(\.object))
+	}
 
-        let allKeys = try await storage.allKeys().sorted(by: { $0.value < $1.value })
-        let lastTwoKeys = Array(allKeys.suffix(2))
-        let lastTwoCacheKeysAndObjects: [(key: CacheKey, object: CodableObject)] = try await storage.objectsAndKeys(keys: lastTwoKeys)
+	func testReadingObjectSucceeds() async throws {
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let readObject = try await self.storage.object(forKey: Self.testCacheKey)
 
-        // Testing that the keys returned are correct
-        XCTAssertEqual(lastTwoCacheKeysAndObjects.map(\.key), [
-            CacheKey(verbatim: "8"),
-            CacheKey(verbatim: "9"),
-        ])
+		XCTAssertEqual(readObject, Self.testObject)
+	}
 
-        // Testing that the objects returned are correct
-        XCTAssertEqual(lastTwoCacheKeysAndObjects.map(\.object.value), [
-            "Value 8",
-            "Value 9"
-        ])
-    }
+	func testReadingArrayOfObjectsSucceeds() async throws {
+		try await self.writeObjectsToDisk(count: 10)
+		let keyCount = try await self.storage.keyCount()
 
-    func testReadingObjectsAndNonExistentKeys() async throws {
-        try await self.writeObjectsToDisk(count: 5)
-        let allDataAndKeys = try await storage.allObjectsAndKeys()
-            .sorted(by: { $0.key.value > $1.key.value })
-        
-        let goodAndBadKeys = (0 ..< 10).reversed().map({ CacheKey(verbatim: "\($0)") })
-        let validObjectsAndKeys = try await storage.objectsAndKeys(keys: goodAndBadKeys)
-            .sorted(by: { $0.key.value > $1.key.value })
-        
-        XCTAssertEqual(allDataAndKeys.map(\.key), validObjectsAndKeys.map(\.key))
-        XCTAssertEqual(allDataAndKeys.map(\.object), validObjectsAndKeys.map(\.object))
-    }
-    
-    func testReadingAllObjectsSucceeds() async throws {
-        try await self.writeObjectsToDisk(count: 10)
+		XCTAssertEqual(keyCount, 10)
 
-        let allObjects: [CodableObject] = try await storage.allObjects().sorted(by: { $0.value < $1.value })
+		let objects = try await self.storage.objects(forKeys: [CacheKey(verbatim: "0"), CacheKey(verbatim: "1")])
 
-        XCTAssertEqual(allObjects.count, 10)
-        XCTAssertEqual([
-            allObjects[0].value,
-            allObjects[3].value,
-            allObjects[6].value,
-            allObjects[9].value,
-        ], [
-            "Value 0",
-            "Value 3",
-            "Value 6",
-            "Value 9"
-        ])
-    }
+		let objectValues = objects.map(\.value)
 
-    func testReadingAllObjectsAndKeysSucceeds() async throws {
-        try await self.writeObjectsToDisk(count: 10)
+		XCTAssertEqual(objectValues, ["Value 0", "Value 1"])
+	}
 
-        let allKeysAndObjects: [(key: CacheKey, object: CodableObject)] = try await storage.allObjectsAndKeys()
-        XCTAssertEqual(allKeysAndObjects.count, 10)
+	func testReadingObjectsAndKeysSucceeds() async throws {
+		try await self.writeObjectsToDisk(count: 10)
 
-        let keysDerivedFromKeysAndObjects = allKeysAndObjects.map(\.key)
-            .sorted(by: { $0.value < $1.value } )
+		let allKeys = try await self.storage.allKeys().sorted(by: { $0.value < $1.value })
 
-        let objectsDerivedFromKeysAndObjects = allKeysAndObjects.map(\.object)
-            .sorted(by: { $0.value < $1.value })
+		let lastTwoKeys = Array(allKeys.suffix(2))
 
-        XCTAssertEqual([
-            keysDerivedFromKeysAndObjects[0],
-            keysDerivedFromKeysAndObjects[5],
-            keysDerivedFromKeysAndObjects[9],
-        ], [
-            CacheKey(verbatim: "0"),
-            CacheKey(verbatim: "5"),
-            CacheKey(verbatim: "9"),
-        ])
+		let lastTwoCacheKeysAndObjects = try await self.storage.objectsAndKeys(keys: lastTwoKeys)
 
-        XCTAssertEqual([
-            objectsDerivedFromKeysAndObjects[1].value,
-            objectsDerivedFromKeysAndObjects[4].value,
-            objectsDerivedFromKeysAndObjects[7].value,
-        ], [
-            "Value 1",
-            "Value 4",
-            "Value 7",
-        ])
-    }
+		XCTAssertEqual(lastTwoCacheKeysAndObjects.map(\.key), [CacheKey(verbatim: "8"), CacheKey(verbatim: "9")])
 
-    func testReadingMissingObject() async throws {
-        let readObject: CodableObject? = try await storage.object(forKey: Self.testCacheKey)
-        XCTAssertNil(readObject)
-    }
+		XCTAssertEqual(lastTwoCacheKeysAndObjects.map(\.object.value), ["Value 8", "Value 9"])
+	}
 
-    func testRemoveObjectSucceeds() async throws {
-        // Test removing an object based on it's key
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let readObject: CodableObject? = try await storage.object(forKey: Self.testCacheKey)
+	func testReadingObjectsAndNonExistentKeys() async throws {
+		try await self.writeObjectsToDisk(count: 5)
+		let allDataAndKeys = try await self.storage.allObjectsAndKeys()
+			.sorted(by: { $0.key.value > $1.key.value })
 
-        XCTAssertNotNil(readObject)
+		let goodAndBadKeys = (0..<10).reversed().map({ CacheKey(verbatim: "\($0)") })
 
-        try await storage.removeObject(forKey: Self.testCacheKey)
-        let updatedObject: CodableObject? = try await storage.object(forKey: Self.testCacheKey)
+		let validObjectsAndKeys = try await self.storage.objectsAndKeys(keys: goodAndBadKeys)
+			.sorted(by: { $0.key.value > $1.key.value })
 
-        XCTAssertNil(updatedObject)
+		XCTAssertEqual(allDataAndKeys.map(\.key), validObjectsAndKeys.map(\.key))
+		XCTAssertEqual(allDataAndKeys.map(\.object), validObjectsAndKeys.map(\.object))
+	}
 
-        // Test removing multiple keys
-        let storedKeysAndData = Self.storedKeysAndObjects
-        try await storage.store(storedKeysAndData)
+	func testReadingAllObjectsSucceeds() async throws {
+		try await self.writeObjectsToDisk(count: 10)
 
-        try await storage.removeObject(forKeys: [
-            storedKeysAndData[0].key,
-            storedKeysAndData[1].key,
-            storedKeysAndData[2].key,
-        ])
+		let allObjects = try await self.storage.allObjects().sorted(by: { $0.value < $1.value })
 
-        let allData: [(key: CacheKey, object: CodableObject)] = try await storage.allObjectsAndKeys()
-        XCTAssertEqual(allData[0].key, storedKeysAndData[3].key)
-        XCTAssertEqual(allData[0].object, storedKeysAndData[3].object)
+		XCTAssertEqual(allObjects.count, 10)
+		XCTAssertEqual(
+			[
+				allObjects[0].value,
+				allObjects[3].value,
+				allObjects[6].value,
+				allObjects[9].value
+			],
+			[
+				"Value 0",
+				"Value 3",
+				"Value 6",
+				"Value 9"
+			]
+		)
+	}
 
-    }
+	func testReadingAllObjectsAndKeysSucceeds() async throws {
+		try await self.writeObjectsToDisk(count: 10)
 
-    func testInvalidRemoveErrors() async throws {
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        try await storage.removeObject(forKey: CacheKey("alternative-test-key"))
+		let allKeysAndObjects = try await self.storage.allObjectsAndKeys()
 
-        let readObject: CodableObject? = try await storage.object(forKey: Self.testCacheKey)
-        XCTAssertEqual(readObject, Self.testObject)
-    }
+		XCTAssertEqual(allKeysAndObjects.count, 10)
 
-    func testRemoveAllObjects() async throws {
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let keyCount = try await storage.allKeys().count
-        XCTAssertEqual(keyCount, 1)
+		let keysDerivedFromKeysAndObjects = allKeysAndObjects.map(\.key)
+			.sorted(by: { $0.value < $1.value })
 
-        try await storage.removeAllObjects()
-        let updatedKeyCount = try await storage.allKeys().count
-        XCTAssertEqual(updatedKeyCount, 0)
-    }
+		let objectsDerivedFromKeysAndObjects = allKeysAndObjects.map(\.object)
+			.sorted(by: { $0.value < $1.value })
 
-    func testKeyCount() async throws {
-        let keyCount = try await storage.keyCount()
+		XCTAssertEqual(
+			[
+				keysDerivedFromKeysAndObjects[0],
+				keysDerivedFromKeysAndObjects[5],
+				keysDerivedFromKeysAndObjects[9]
+			],
+			[
+				CacheKey(verbatim: "0"),
+				CacheKey(verbatim: "5"),
+				CacheKey(verbatim: "9")
+			]
+		)
 
-        XCTAssertEqual(keyCount, 0)
+		XCTAssertEqual(
+			[
+				objectsDerivedFromKeysAndObjects[1].value,
+				objectsDerivedFromKeysAndObjects[4].value,
+				objectsDerivedFromKeysAndObjects[7].value
+			],
+			[
+				"Value 1",
+				"Value 4",
+				"Value 7"
+			]
+		)
+	}
 
-        try await self.writeObjectsToDisk(count: 10)
-        let updatedKeyCount = try await storage.keyCount()
-        XCTAssertEqual(updatedKeyCount, 10)
+	func testReadingMissingObject() async throws {
+		let readObject = try await self.storage.object(forKey: Self.testCacheKey)
 
-        // Overwriting an object in the same cache keys and ensuring that the count doesn't change
-        try await self.writeObjectsToDisk(count: 10)
-        let overwrittenKeyCount = try await storage.keyCount()
-        XCTAssertEqual(overwrittenKeyCount, 10)
-    }
+		XCTAssertNil(readObject)
+	}
 
-    func testAllKeys() async throws {
-        try await self.writeObjectsToDisk(count: 10)
-        let allKeys = try await storage.allKeys().sorted(by: { $0.value < $1.value })
+	func testRemoveObjectSucceeds() async throws {
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let readObject = try await self.storage.object(forKey: Self.testCacheKey)
 
-        XCTAssertEqual(allKeys[0].value, "0")
-        XCTAssertEqual(allKeys[3].value, "3")
-        XCTAssertEqual(allKeys.count, 10)
-    }
+		XCTAssertNotNil(readObject)
 
-    func testUpdatedAtDate() async throws {
-        // Make sure the updatedAt is nil if the key hasn't been stored
-        let initialUpdatedAt = try await storage.updatedAt(forKey: Self.testCacheKey)
-        XCTAssertNil(initialUpdatedAt)
+		try await self.storage.removeObject(forKey: Self.testCacheKey)
+		let updatedObject = try await self.storage.object(forKey: Self.testCacheKey)
 
-        // Make sure the updatedAt is in the right range if it has been stored
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let firstWriteDate = try await storage.updatedAt(forKey: Self.testCacheKey)
+		XCTAssertNil(updatedObject)
 
-        try await Task.sleep(nanoseconds: 1_000_000)
+		let storedKeysAndData = Self.storedKeysAndObjects
 
-        // Make sure the updatedAt date is updated when the data is re-written
-        try await storage.store(Self.testObject, forKey: Self.testCacheKey)
-        let secondWriteDate = try await storage.updatedAt(forKey: Self.testCacheKey)
+		try await self.storage.store(storedKeysAndData)
 
-        XCTAssertNotEqual(firstWriteDate, secondWriteDate)
-    }
+		try await self.storage.removeObject(forKeys: storedKeysAndData.prefix(3).map(\.key))
+
+		let allData = try await self.storage.allObjectsAndKeys()
+
+		XCTAssertEqual(allData[0].key, storedKeysAndData[3].key)
+		XCTAssertEqual(allData[0].object, storedKeysAndData[3].object)
+	}
+
+	func testInvalidRemoveErrors() async throws {
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		try await self.storage.removeObject(forKey: CacheKey("alternative-test-key"))
+
+		let readObject = try await self.storage.object(forKey: Self.testCacheKey)
+
+		XCTAssertEqual(readObject, Self.testObject)
+	}
+
+	func testRemoveAllObjects() async throws {
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let keyCount = try await self.storage.allKeys().count
+
+		XCTAssertEqual(keyCount, 1)
+
+		try await self.storage.removeAllObjects()
+		let updatedKeyCount = try await self.storage.allKeys().count
+
+		XCTAssertEqual(updatedKeyCount, 0)
+	}
+
+	func testKeyCount() async throws {
+		let keyCount = try await self.storage.keyCount()
+
+		XCTAssertEqual(keyCount, 0)
+
+		try await self.writeObjectsToDisk(count: 10)
+		let updatedKeyCount = try await self.storage.keyCount()
+
+		XCTAssertEqual(updatedKeyCount, 10)
+
+		try await self.writeObjectsToDisk(count: 10)
+		let overwrittenKeyCount = try await self.storage.keyCount()
+
+		XCTAssertEqual(overwrittenKeyCount, 10)
+	}
+
+	func testAllKeys() async throws {
+		try await self.writeObjectsToDisk(count: 10)
+		let allKeys = try await self.storage.allKeys().sorted(by: { $0.value < $1.value })
+
+		XCTAssertEqual(allKeys[0].value, "0")
+		XCTAssertEqual(allKeys[3].value, "3")
+		XCTAssertEqual(allKeys.count, 10)
+	}
+
+	func testUpdatedAtDate() async throws {
+		let initialUpdatedAt = try await self.storage.updatedAt(forKey: Self.testCacheKey)
+
+		XCTAssertNil(initialUpdatedAt)
+
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let firstWriteDate = try await self.storage.updatedAt(forKey: Self.testCacheKey)
+
+		try await Task.sleep(nanoseconds: 1_000_000)
+
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let secondWriteDate = try await self.storage.updatedAt(forKey: Self.testCacheKey)
+
+		XCTAssertNotEqual(firstWriteDate, secondWriteDate)
+	}
 }
 
-private struct CodableObject: Codable, Equatable {
-    let value: String
-}
+// MARK: Private
 
 private extension ObjectStorageTests {
-    static let testObject = CodableObject(value: "default-value")
-    static let testCacheKey = CacheKey("test-key")
+	static let testObject = CodableObject(value: "default-value")
+	static let testCacheKey = CacheKey("test-key")
 
-    static let storedKeysAndObjects: [(key: CacheKey, object: CodableObject)] = [
-        (CacheKey(verbatim: "1"), CodableObject(value: "Value 1")),
-        (CacheKey(verbatim: "2"), CodableObject(value: "Value 2")),
-        (CacheKey(verbatim: "3"), CodableObject(value: "Value 3")),
-        (CacheKey(verbatim: "4"), CodableObject(value: "Value 4"))
-    ]
+	static let storedKeysAndObjects: [(key: CacheKey, object: CodableObject)] = [
+		(CacheKey(verbatim: "1"), CodableObject(value: "Value 1")),
+		(CacheKey(verbatim: "2"), CodableObject(value: "Value 2")),
+		(CacheKey(verbatim: "3"), CodableObject(value: "Value 3")),
+		(CacheKey(verbatim: "4"), CodableObject(value: "Value 4"))
+	]
 
-    func writeObjectsToDisk(count: Int) async throws {
-        for i in 0..<count {
-            try await storage.store(CodableObject(value: "Value \(i)"), forKey: CacheKey(verbatim: "\(i)"))
-        }
-    }
+	func writeObjectsToDisk(count: Int) async throws {
+		for index in 0..<count {
+			try await self.storage.store(CodableObject(value: "Value \(index)"), forKey: CacheKey(verbatim: "\(index)"))
+		}
+	}
+}
+
+// MARK: SQLiteBackedObjectStorageTests
+
+final class SQLiteBackedObjectStorageTests: ObjectStorageTests {
+	override func setUp() async throws {
+		let engine = try XCTUnwrap(SQLiteStorageEngine(directory: .temporary(appendingPath: "SQLiteTests")))
+
+		self.storage = ObjectStorage(storage: engine)
+
+		try await self.storage.removeAllObjects()
+	}
+
+	func testCreatedAtDate() async throws {
+		let initialCreatedAt = try await self.storage.createdAt(forKey: Self.testCacheKey)
+
+		XCTAssertNil(initialCreatedAt)
+
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let firstWriteDate = try await self.storage.createdAt(forKey: Self.testCacheKey)
+
+		try await Task.sleep(nanoseconds: 1_000_000)
+
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let secondWriteDate = try await self.storage.createdAt(forKey: Self.testCacheKey)
+
+		XCTAssertEqual(firstWriteDate, secondWriteDate)
+	}
+}
+
+// MARK: DiskBackedObjectStorageTests
+
+final class DiskBackedObjectStorageTests: ObjectStorageTests {
+	override func setUp() async throws {
+		self.storage = ObjectStorage(
+			storage: DiskStorageEngine(directory: .temporary(appendingPath: "DiskStorageTests"))
+		)
+
+		try await self.storage.removeAllObjects()
+	}
+
+	func testCreatedAtDate() async throws {
+		let initialCreatedAt = try await self.storage.createdAt(forKey: Self.testCacheKey)
+
+		XCTAssertNil(initialCreatedAt)
+
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let firstWriteDate = try await self.storage.createdAt(forKey: Self.testCacheKey)
+
+		try await Task.sleep(nanoseconds: 1_000_000)
+
+		try await self.storage.store(Self.testObject, forKey: Self.testCacheKey)
+		let secondWriteDate = try await self.storage.createdAt(forKey: Self.testCacheKey)
+
+		XCTAssertNotEqual(firstWriteDate, secondWriteDate)
+	}
+}
+
+// MARK: CodableObject
+
+private struct CodableObject: Codable, Equatable {
+	let value: String
 }
