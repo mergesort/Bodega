@@ -1,166 +1,208 @@
+@testable import Bodega
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
 #endif
 import Foundation
-import XCTest
-@testable import Bodega
+import Testing
 
-final class StorageEngineTests: XCTestCase {
-	func testSingleWriteOverwritesOneRecord() async {
-		await self.testBothEngines { _, storage in
-			let key = CacheKey(verbatim: "first")
-			let original = Data("original".utf8)
-			let replacement = Data("replacement".utf8)
+final class StorageEngineTests {
+	private let directory = FileManager.Directory.temporary(appendingPath: "BodegaTests-\(UUID())")
 
-			let missing = try await storage.read(key: key)
-			XCTAssertNil(missing)
-
-			try await storage.write(original, key: key)
-			let saved = try await storage.read(key: key)
-			XCTAssertEqual(saved, original)
-
-			try await storage.write(replacement, key: key)
-			let updated = try await storage.read(key: key)
-			XCTAssertEqual(updated, replacement)
-
-			let count = try await storage.keyCount()
-			XCTAssertEqual(count, 1)
-		}
+	deinit {
+		try? FileManager.default.removeItem(at: self.directory.url)
 	}
 
-	func testBatchReadsPreserveKeyAndDataPairs() async {
-		await self.testBothEngines { engine, storage in
-			let rows = self.rows(count: 4)
-			let missing = CacheKey(verbatim: "missing")
-			let subset = [rows[3], rows[1]]
-			let keys = subset.map(\.key) + [missing]
+	@Test(arguments: Engine.allCases)
+	func singleWriteOverwritesOneRecord(_ engine: Engine) async throws {
+		let storage = try self.makeStorage(for: engine)
 
-			try await storage.write([])
-			let emptyCount = try await storage.keyCount()
-			XCTAssertEqual(emptyCount, 0)
+		let key = CacheKey(verbatim: "first")
+		let original = Data("original".utf8)
+		let replacement = Data("replacement".utf8)
 
-			try await storage.write(rows)
-			let count = try await storage.keyCount()
-			XCTAssertEqual(count, rows.count)
+		let missing = try await storage.read(key: key)
 
-			let allKeys = try await storage.allKeys()
-			XCTAssertEqual(allKeys.map(\.value).sorted(), rows.map(\.key.value))
+		#expect(missing == nil)
 
-			let selected = try await storage.read(keys: keys)
-			let selectedRecords = try await storage.readDataAndKeys(keys: keys)
-			if engine == .disk {
-				XCTAssertEqual(selected, subset.map(\.data))
-				XCTAssertEqual(selectedRecords.map(\.key), subset.map(\.key))
-			}
-			XCTAssertEqual(self.sorted(selected), self.sorted(subset.map(\.data)))
-			let allData = try await storage.readAllData()
-			XCTAssertEqual(self.sorted(allData), self.sorted(rows.map(\.data)))
-			self.assertRecords(selectedRecords, equalTo: subset)
-			self.assertRecords(try await storage.readAllDataAndKeys(), equalTo: rows)
+		try await storage.write(original, key: key)
+		let saved = try await storage.read(key: key)
 
-			let replacements = self.rows(count: rows.count, byteCount: 2)
+		#expect(saved == original)
 
-			try await storage.write(replacements)
-			let updatedCount = try await storage.keyCount()
-			XCTAssertEqual(updatedCount, rows.count)
-			self.assertRecords(try await storage.readAllDataAndKeys(), equalTo: replacements)
-		}
+		try await storage.write(replacement, key: key)
+		let updated = try await storage.read(key: key)
+
+		#expect(updated == replacement)
+
+		let count = try await storage.keyCount()
+
+		#expect(count == 1)
 	}
 
-	func testRemovalsLeaveUnrelatedRecordsIntact() async {
-		await self.testBothEngines { _, storage in
-			let rows = self.rows(count: 4)
-			let key = rows[0].key
-			let missing = CacheKey(verbatim: "missing")
+	@Test(arguments: Engine.allCases)
+	func batchReadsPreserveKeyAndDataPairs(_ engine: Engine) async throws {
+		let storage = try self.makeStorage(for: engine)
 
-			let exists = try await storage.keyExists(key)
-			XCTAssertFalse(exists)
-			let initiallyPresent = try await storage.keysExist([key, missing])
-			XCTAssertTrue(initiallyPresent.isEmpty)
+		let rows = self.rows(count: 4)
+		let missing = CacheKey(verbatim: "missing")
+		let subset = [rows[3], rows[1]]
+		let keys = subset.map(\.key) + [missing]
 
-			try await storage.write(rows)
-			let existsAfterWrite = try await storage.keyExists(key)
-			XCTAssertTrue(existsAfterWrite)
-			let present = try await storage.keysExist([key, missing])
-			XCTAssertEqual(present, [key])
+		try await storage.write([])
+		let emptyCount = try await storage.keyCount()
 
-			try await storage.remove(key: missing)
-			self.assertRecords(try await storage.readAllDataAndKeys(), equalTo: rows)
+		#expect(emptyCount == 0)
 
-			try await storage.remove(key: key)
-			let existsAfterRemoval = try await storage.keyExists(key)
-			XCTAssertFalse(existsAfterRemoval)
-			let removed = try await storage.read(key: key)
-			XCTAssertNil(removed)
+		try await storage.write(rows)
+		let count = try await storage.keyCount()
 
-			try await storage.remove(keys: [rows[1].key, rows[2].key])
-			self.assertRecords(try await storage.readAllDataAndKeys(), equalTo: [rows[3]])
+		#expect(count == rows.count)
 
-			try await storage.removeAllData()
-			let remaining = try await storage.readAllDataAndKeys()
-			XCTAssertTrue(remaining.isEmpty)
-			let emptyCount = try await storage.keyCount()
-			XCTAssertEqual(emptyCount, 0)
+		let allKeys = try await storage.allKeys()
+
+		#expect(allKeys.map(\.value).sorted() == rows.map(\.key.value))
+
+		let selected = try await storage.read(keys: keys)
+		let selectedRecords = try await storage.readDataAndKeys(keys: keys)
+
+		if engine == .disk {
+			#expect(selected == subset.map(\.data))
+			#expect(selectedRecords.map(\.key) == subset.map(\.key))
 		}
+
+		#expect(self.sorted(selected) == self.sorted(subset.map(\.data)))
+
+		let allData = try await storage.readAllData()
+
+		#expect(self.sorted(allData) == self.sorted(rows.map(\.data)))
+
+		self.expectRecords(selectedRecords, equalTo: subset)
+		self.expectRecords(try await storage.readAllDataAndKeys(), equalTo: rows)
+
+		let replacements = self.rows(count: rows.count, byteCount: 2)
+
+		try await storage.write(replacements)
+		let updatedCount = try await storage.keyCount()
+
+		#expect(updatedCount == rows.count)
+
+		self.expectRecords(try await storage.readAllDataAndKeys(), equalTo: replacements)
 	}
 
-	func testOverwritesUpdateTimestamps() async {
-		await self.testBothEngines { engine, storage in
-			let key = CacheKey(verbatim: "record")
+	@Test(arguments: Engine.allCases)
+	func removalsLeaveUnrelatedRecordsIntact(_ engine: Engine) async throws {
+		let storage = try self.makeStorage(for: engine)
 
-			let initialCreation = try await storage.createdAt(key: key)
-			XCTAssertNil(initialCreation)
-			let initialUpdate = try await storage.updatedAt(key: key)
-			XCTAssertNil(initialUpdate)
+		let rows = self.rows(count: 4)
+		let key = rows[0].key
+		let missing = CacheKey(verbatim: "missing")
 
-			try await storage.write(Data("original".utf8), key: key)
-			let createdDate = try await storage.createdAt(key: key)
-			let created = try XCTUnwrap(createdDate)
-			let updatedDate = try await storage.updatedAt(key: key)
-			let updated = try XCTUnwrap(updatedDate)
+		let exists = try await storage.keyExists(key)
 
-			// SQLite stores dates at millisecond precision.
-			try await Task.sleep(nanoseconds: 10_000_000)
-			try await storage.write(Data("replacement".utf8), key: key)
-			let newCreationDate = try await storage.createdAt(key: key)
-			let newCreation = try XCTUnwrap(newCreationDate)
-			let newUpdateDate = try await storage.updatedAt(key: key)
-			let newUpdate = try XCTUnwrap(newUpdateDate)
-			XCTAssertGreaterThan(newUpdate, updated)
+		#expect(!exists)
 
-			switch engine {
-			case .disk:
-				XCTAssertGreaterThan(newCreation, created)
-			case .sqlite:
-				XCTAssertEqual(newCreation, created)
-			}
-		}
+		let initiallyPresent = try await storage.keysExist([key, missing])
+
+		#expect(initiallyPresent.isEmpty)
+
+		try await storage.write(rows)
+		let existsAfterWrite = try await storage.keyExists(key)
+
+		#expect(existsAfterWrite)
+
+		let present = try await storage.keysExist([key, missing])
+
+		#expect(present == [key])
+
+		try await storage.remove(key: missing)
+		self.expectRecords(try await storage.readAllDataAndKeys(), equalTo: rows)
+
+		try await storage.remove(key: key)
+		let existsAfterRemoval = try await storage.keyExists(key)
+
+		#expect(!existsAfterRemoval)
+
+		let removed = try await storage.read(key: key)
+
+		#expect(removed == nil)
+
+		try await storage.remove(keys: [rows[1].key, rows[2].key])
+		self.expectRecords(try await storage.readAllDataAndKeys(), equalTo: [rows[3]])
+
+		try await storage.removeAllData()
+		let remaining = try await storage.readAllDataAndKeys()
+
+		#expect(remaining.isEmpty)
+
+		let emptyCount = try await storage.keyCount()
+
+		#expect(emptyCount == 0)
 	}
 
-	func testClearingSQLiteReclaimsSpace() async throws {
-		try await self.withStorage(.sqlite) { storage, directory in
-			let database = directory.url.appendingPathComponent("data.sqlite3")
-			try await storage.write(self.rows(count: 100, byteCount: 4_096))
-			let filledSize = try self.fileSize(at: database)
+	@Test(arguments: Engine.allCases)
+	func overwritesUpdateTimestamps(_ engine: Engine) async throws {
+		let storage = try self.makeStorage(for: engine)
 
-			try await storage.removeAllData()
-			let clearedSize = try self.fileSize(at: database)
-			XCTAssertLessThan(clearedSize, filledSize)
-		}
-	}
-
-	func testDiskExposesLastAccessDate() async throws {
-		let directory = FileManager.Directory.temporary(appendingPath: "BodegaTests-\(UUID())")
-		defer { try? FileManager.default.removeItem(at: directory.url) }
-		let storage = DiskStorageEngine(directory: directory)
 		let key = CacheKey(verbatim: "record")
-		let file = directory.url.appendingPathComponent(key.value)
+
+		let initialCreation = try await storage.createdAt(key: key)
+
+		#expect(initialCreation == nil)
+
+		let initialUpdate = try await storage.updatedAt(key: key)
+
+		#expect(initialUpdate == nil)
+
+		try await storage.write(Data("original".utf8), key: key)
+		let createdDate = try await storage.createdAt(key: key)
+		let created = try #require(createdDate)
+		let updatedDate = try await storage.updatedAt(key: key)
+		let updated = try #require(updatedDate)
+
+		// SQLite stores dates at millisecond precision.
+		try await Task.sleep(nanoseconds: 10_000_000)
+		try await storage.write(Data("replacement".utf8), key: key)
+		let newCreationDate = try await storage.createdAt(key: key)
+		let newCreation = try #require(newCreationDate)
+		let newUpdateDate = try await storage.updatedAt(key: key)
+		let newUpdate = try #require(newUpdateDate)
+
+		#expect(newUpdate > updated)
+
+		switch engine {
+		case .disk: #expect(newCreation > created)
+		case .sqlite: #expect(newCreation == created)
+		}
+	}
+
+	@Test
+	func clearingSQLiteReclaimsSpace() async throws {
+		let database = self.directory.url.appendingPathComponent("data.sqlite3")
+
+		let storage = try #require(SQLiteStorageEngine(directory: self.directory))
+
+		try await storage.write(self.rows(count: 100, byteCount: 4_096))
+		let filledSize = try self.fileSize(at: database)
+
+		try await storage.removeAllData()
+		let clearedSize = try self.fileSize(at: database)
+
+		#expect(clearedSize < filledSize)
+	}
+
+	@Test
+	func diskExposesLastAccessDate() async throws {
+		let storage = DiskStorageEngine(directory: self.directory)
+		let key = CacheKey(verbatim: "record")
+		let file = self.directory.url.appendingPathComponent(key.value)
 		let bytes = Data("saved".utf8)
 
 		let missing = try await storage.lastAccessed(key: key)
-		XCTAssertNil(missing)
+
+		#expect(missing == nil)
+
 		try await storage.write(bytes, key: key)
 
 		let knownAccessTime = Date(timeIntervalSince1970: 1_000_000_000)
@@ -178,59 +220,54 @@ final class StorageEngineTests: XCTestCase {
 		}
 
 		let initialAccess = try await storage.lastAccessed(key: key)
-		XCTAssertEqual(initialAccess, knownAccessTime)
+
+		#expect(initialAccess == knownAccessTime)
 
 		let accessAfterQuery = try URL(fileURLWithPath: file.path)
 			.resourceValues(forKeys: [.contentAccessDateKey]).contentAccessDate
-		XCTAssertEqual(accessAfterQuery, knownAccessTime)
+
+		#expect(accessAfterQuery == knownAccessTime)
 
 		let saved = try await storage.read(key: key)
-		XCTAssertEqual(saved, bytes)
+
+		#expect(saved == bytes)
 
 		let filesystemDate = try URL(fileURLWithPath: file.path)
 			.resourceValues(forKeys: [.contentAccessDateKey]).contentAccessDate
 		let afterRead = try await storage.lastAccessed(key: key)
-		XCTAssertNotNil(afterRead)
-		XCTAssertEqual(afterRead, filesystemDate)
+
+		#expect(afterRead != nil)
+		#expect(afterRead == filesystemDate)
 
 		let repeatedAccess = try await storage.lastAccessed(key: key)
-		XCTAssertEqual(repeatedAccess, afterRead)
+
+		#expect(repeatedAccess == afterRead)
 	}
 }
 
-private extension StorageEngineTests {
-	enum Engine: CaseIterable {
+// MARK: StorageEngineTests.Engine
+
+extension StorageEngineTests {
+	enum Engine: CaseIterable, Sendable {
 		case disk
 		case sqlite
 	}
+}
 
-	func testBothEngines(_ verify: (Engine, any StorageEngine) async throws -> Void) async {
-		for engine in Engine.allCases {
-			do {
-				try await self.withStorage(engine) { storage, _ in
-					try await verify(engine, storage)
-				}
-			} catch {
-				XCTFail("\(engine): \(error)")
-			}
-		}
-	}
+// MARK: Private
 
-	func withStorage(_ engine: Engine, operation: (any StorageEngine, FileManager.Directory) async throws -> Void) async throws {
-		let directory = FileManager.Directory.temporary(appendingPath: "BodegaTests-\(UUID())")
-		defer { try? FileManager.default.removeItem(at: directory.url) }
+private extension StorageEngineTests {
+	typealias Record = (key: CacheKey, data: Data)
 
+	func makeStorage(for engine: Engine) throws -> any StorageEngine {
 		switch engine {
-		case .disk:
-			try await operation(DiskStorageEngine(directory: directory), directory)
-		case .sqlite:
-			let storage = try XCTUnwrap(SQLiteStorageEngine(directory: directory))
-			try await operation(storage, directory)
+		case .disk: DiskStorageEngine(directory: self.directory)
+		case .sqlite: try #require(SQLiteStorageEngine(directory: self.directory))
 		}
 	}
 
-	func rows(count: Int, byteCount: Int = 1) -> [(key: CacheKey, data: Data)] {
-		(0 ..< count).map({ index in
+	func rows(count: Int, byteCount: Int = 1) -> [Record] {
+		(0..<count).map({ index in
 			(key: CacheKey(verbatim: "key-\(index)"), data: Data(repeating: UInt8(index), count: byteCount))
 		})
 	}
@@ -242,13 +279,14 @@ private extension StorageEngineTests {
 	func fileSize(at url: URL) throws -> Int64 {
 		let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
 
-		return try XCTUnwrap(attributes[.size] as? NSNumber).int64Value
+		return try #require(attributes[.size] as? NSNumber).int64Value
 	}
 
-	func assertRecords(_ actual: [(key: CacheKey, data: Data)], equalTo expected: [(key: CacheKey, data: Data)], file: StaticString = #filePath, line: UInt = #line) {
+	func expectRecords(_ actual: [Record], equalTo expected: [Record], location: SourceLocation = #_sourceLocation) {
 		let actual = actual.sorted(by: { $0.key.value < $1.key.value })
 		let expected = expected.sorted(by: { $0.key.value < $1.key.value })
-		XCTAssertEqual(actual.map(\.key), expected.map(\.key), file: file, line: line)
-		XCTAssertEqual(actual.map(\.data), expected.map(\.data), file: file, line: line)
+
+		#expect(actual.map(\.key) == expected.map(\.key), sourceLocation: location)
+		#expect(actual.map(\.data) == expected.map(\.data), sourceLocation: location)
 	}
 }
