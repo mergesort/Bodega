@@ -15,9 +15,8 @@ import Foundation
 /// for inspiration, but all you need to do is conform to the ``StorageEngine`` protocol
 /// and initialize ``ObjectStorage`` with that storage.
 ///
-/// Use `try await` for reads and queries. Storage failures throw. Missing keys return `nil`
-/// for data and timestamps or `false` for existence checks. Collection reads omit missing
-/// keys and throw if a read fails. An empty store has a key count of zero.
+/// Reads and queries throw if they fail. A missing key returns `nil` from `read(key:)`
+/// and `false` from `keyExists(_:)`.
 public protocol StorageEngine: Actor {
 	func write(_ data: Data, key: CacheKey) async throws
 	func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) async throws

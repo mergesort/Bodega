@@ -18,29 +18,29 @@ import SwiftUI
 
 final class ImageCache: ObservableObject {
 	// 1
-	private let imageStore = SQLiteStorageEngine.default(appendingPath: "Images")
+	private let imagesStore = SQLiteStorageEngine.default(appendingPath: "Images")
 
 	// 2
 	func cache(image: UIImage, forKey key: CacheKey) async throws {
 		guard let data = image.pngData() else { return }
 
-		try await self.imageStore.write(data, key: key)
+		try await self.imagesStore.write(data, key: key)
 	}
 
 	// 3
 	func image(forKey key: CacheKey) async -> UIImage? {
-		guard let imageData = try? await self.imageStore.read(key: key) else { return nil }
+		guard let imageData = try? await self.imagesStore.read(key: key) else { return nil }
 
 		return UIImage(data: imageData)
 	}
 }
 ```
 
-1. We create an instance of ``SQLiteStorageEngine`` (`imageStore`) to hold the images we will be caching. The document <doc:Using-StorageEngines> discusses the differences between ``SQLiteStorageEngine`` and ``DiskStorageEngine`` in depth, you can use either for this task but we'll choose to use ``SQLiteStorageEngine``.
+1. We create an instance of ``SQLiteStorageEngine`` (`imagesStore`) to hold the images we will be caching. The document <doc:Using-StorageEngines> discusses the differences between ``SQLiteStorageEngine`` and ``DiskStorageEngine`` in depth, you can use either for this task but we'll choose to use ``SQLiteStorageEngine``.
 
-2. `cache(image:forKey:)` returns early if the image can't be converted to PNG data. If the write fails, it propagates the error to the caller.
+2. Our `cache(image: UIImage, forKey: CacheKey)` function does one thing and does it well. If the image passed into the function can be converted to `Data`, we will write that `Data` into the ``StorageEngine``. If it can't be converted to `Data`, we'll return early instead. If there are any errors thrown when writing the data they will be provided to the caller of the `cache` function.
 
-3. `read(key:)` returns `nil` for a missing image and throws if the storage engine can't read it. Since we can download the image again, `image(forKey:)` uses `try?` to treat either outcome as a cache miss. For persistent user data, handle or propagate the error.
+3. Our `image(forKey: CacheKey)` function is similarly focused, tasked with retrieving an image from the cache if that image exists in our cache. If you haven't yet retrieved an image from the server then it won't be in the cache. Since we can download the image again, we'll use `try?` to return `nil` if the read throws.
 
 ## ImageFetchingAPI
 
@@ -48,14 +48,14 @@ Now that we have a cache for storing images, we'll need to fetch images to store
 
 ```swift
 struct ImageFetchingAPI {
-	func download(url: URL) async -> UIImage {
-		// Make a network call download an image
+	func fetchAvatar() async -> UIImage {
+		// Make a network call to download the user's avatar
 		return UIImage()
 	}
 }
 ```
 
-For our `ImageFetchingAPI` our `download(url: URL)` function will use the `url` parameter provided to download an image.
+For our `ImageFetchingAPI` we'll use the `fetchAvatar()` function to download the user's avatar.
 
 ## ProfileHeaderView
 
@@ -102,7 +102,7 @@ struct ProfileHeaderView: View {
 			} else {
 				let imageAPI = ImageFetchingAPI()
 
-				let avatarImage = await imageAPI.download(url: URL(string: "https://image.redpanda.club/random")!)
+				let avatarImage = await imageAPI.fetchAvatar()
 
 				self.avatarImage = avatarImage
 
@@ -113,7 +113,7 @@ struct ProfileHeaderView: View {
 }
 ```
 
-1. Our `ProfileHeaderview` needs to have an instance of `ImageCache`, that way we can retrieve the image we want to display from our cache. Some developers may prefer to put this property into a `ViewModel`, and that's a configuration Bodega supports. Bodega isn't prescriptive, it only focuses on storing and loading data, you can choose the rest and figure out what approach is best for you.
+1. Our `ProfileHeaderView` needs to have an instance of `ImageCache`, that way we can retrieve the image we want to display from our cache. Some developers may prefer to put this property into a `ViewModel`, and that's a configuration Bodega supports. Bodega isn't prescriptive, it only focuses on storing and loading data, you can choose the rest and figure out what approach is best for you.
 
 2. We'll create an `avatarImage` property to store the avatar image we will retrieve. It will be `nil` by default, but will be updated when we fetch an image from either our cache or from the API. Marking the property with `@State` signals to our `ProfileHeaderView` to automatically refresh when an image is retrieved, no matter the source of the image.
 
@@ -135,7 +135,7 @@ If the image isn't yet cached we will end up in the `else` block. In that case w
 ```swift
 let imageAPI = ImageFetchingAPI()
 
-let avatarImage = await imageAPI.download(url: URL(string: "https://image.redpanda.club/random")!)
+let avatarImage = await imageAPI.fetchAvatar()
 
 self.avatarImage = avatarImage
 

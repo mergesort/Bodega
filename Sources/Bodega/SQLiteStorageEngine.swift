@@ -30,8 +30,7 @@ import SQLite
 /// While that is doable, I believe it's very unlikely the caller will have specific remedies for
 /// specific SQLite errors, so for simplicity I've made the initializer return an optional ``SQLiteStorageEngine``.
 ///
-/// Reads throw if a query fails or a row can't be decoded. A successful query with
-/// no matches returns `nil`, `false`, or an empty collection, depending on the method.
+/// Reads throw if a query fails or a row can't be decoded.
 public actor SQLiteStorageEngine: StorageEngine {
 	private let connection: Connection
 
@@ -141,7 +140,15 @@ public actor SQLiteStorageEngine: StorageEngine {
 			.map({ try $0.get(Self.expressions.dataRow) })
 	}
 
-	/// Returns the data and key for each matching row. Missing keys are omitted.
+	/// This method returns the ``CacheKey`` and `Data` together in an array of `[(CacheKey, Data)]`
+	/// allowing you to know which ``CacheKey`` led to a specific `Data` item being retrieved.
+	/// This can be useful in allowing manual iteration over data, but if you don't need
+	/// to know which ``CacheKey`` led to a piece of `Data` being retrieved
+	/// you can use ``read(keys:)`` instead.
+	/// - Parameters:
+	///   - keys: A `[CacheKey]` for matching multiple `Data` items.
+	/// - Returns: An array of `[(CacheKey, Data)]` if the `CacheKey`s exist,
+	/// and an empty array if there are no `Data` items matching the `keys` passed in.
 	/// - Throws: A query or row decoding error if the read fails.
 	public func readDataAndKeys(keys: [CacheKey]) throws -> [(key: CacheKey, data: Data)] {
 		let query = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
@@ -264,7 +271,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// Returns the date of creation for the `Data` item matching the ``CacheKey``, if it exists.
 	/// - Parameters:
 	///   - key: A ``CacheKey`` for matching `Data`.
-	/// - Returns: The creation date, or `nil` if the key is missing.
+	/// - Returns: The creation date of the `Data` on disk if it exists,
+	/// or `nil` if there is no `Data` stored for the ``CacheKey``.
 	public func createdAt(key: CacheKey) throws -> Date? {
 		let query = Self.storageTable
 			.select(Self.expressions.createdAtRow)
@@ -277,7 +285,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// Returns the modification date for the `Data` item matching the ``CacheKey``, if it exists.
 	/// - Parameters:
 	///   - key: A ``CacheKey`` for matching `Data`.
-	/// - Returns: The modification date, or `nil` if the key is missing.
+	/// - Returns: The modification date of the `Data` on disk if it exists,
+	/// or `nil` if there is no `Data` stored for the ``CacheKey``.
 	public func updatedAt(key: CacheKey) throws -> Date? {
 		let query = Self.storageTable
 			.select(Self.expressions.updatedAtRow)

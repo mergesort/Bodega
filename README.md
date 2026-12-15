@@ -25,7 +25,7 @@ Bodega is fully usable and useful on its own, but it's also the foundation of [B
 
 ### Getting Started
 
-Bodega provides two types of storage primitives for you, `StorageEngine` and `ObjectStorage`. A `StorageEngine` writes `Data` to a persistence layer, while `ObjectStorage ` works with Swift types that conform to `Codable`. A `StorageEngine` can save items to disk, SQLite, or even your own database, while `ObjectStorage` offers a unified layer over `StorageEngine`s, providing a single API for saving objects to any `StorageEngine` you choose. `Bodega` offers `DiskStorageEngine` and `SQLiteStorageEngine` by default, or you can even build a `StorageEngine` based on your app's server or a service like CloudKit if you want a simple way to interface with your API. You can even compose storage engines to create a complex data pipeline that hits your API and saves items into a database, all in one API call. The possibilities are endless!
+Bodega provides two types of storage primitives for you, `StorageEngine` and `ObjectStorage`. A `StorageEngine` writes `Data` to a persistence layer, while `ObjectStorage` works with Swift types that conform to `Codable`. A `StorageEngine` can save items to disk, SQLite, or even your own database, while `ObjectStorage` offers a unified layer over `StorageEngine`s, providing a single API for saving objects to any `StorageEngine` you choose. `Bodega` offers `DiskStorageEngine` and `SQLiteStorageEngine` by default, or you can even build a `StorageEngine` based on your app's server or a service like CloudKit if you want a simple way to interface with your API. You can even compose storage engines to create a complex data pipeline that hits your API and saves items into a database, all in one API call. The possibilities are endless!
 
 ---
 
@@ -35,8 +35,8 @@ Bodega provides two types of storage primitives for you, `StorageEngine` and `Ob
 // Initialize a SQLiteStorageEngine to save data to an SQLite database.
 let storage = SQLiteStorageEngine.default(appendingPath: "Quotes")
 
-// To use the file system instead, replace the line above with this one. ¹
-// let storage = DiskStorageEngine(directory: .documents(appendingPath: "Quotes"))
+// Alternatively Bodega provides a DiskStorageEngine out of the box too.
+// It has the same API but uses the file system to store objects. ¹
 
 // CacheKeys can be generated from a String or URL.
 // URLs will be reformatted into a file system safe format before writing to disk.
@@ -54,7 +54,7 @@ let readData = try await storage.read(key: cacheKey)
 try await storage.remove(key: cacheKey)
 ```
 
-¹ The tradeoffs of `SQLiteStorageEngine` vs. `DiskStorageEngine` are discussed in the [StorageEngine documentation](https://mergesort.github.io/Bodega/documentation/bodega/using-storageengines), but `SQLiteStorageEngine` is the suggested default because of it's far superior performance, using the same simple API.
+¹ The tradeoffs of `SQLiteStorageEngine` vs. `DiskStorageEngine` are discussed in the [StorageEngine documentation](https://mergesort.github.io/Bodega/documentation/bodega/using-storageengines), but `SQLiteStorageEngine` is the suggested default because of its far superior performance, using the same simple API.
 
 Bodega provides two different instances of `StorageEngine` out of the box, but if you want to build your own all you have to do is conform to the `StorageEngine` protocol. This will allow you to create a `StorageEngine` for any data layer, whether you want to build a `CoreDataStorageEngine`, a `RealmStorageEngine`, a `KeychainStorageEngine`, or even a `StorageEngine` that maps to your API. If you can read, write, or delete data, you can conform to `StorageEngine`.
 

@@ -15,7 +15,6 @@ import Foundation
 /// default ``StorageEngine``. If you have your own persistence layer such as Realm, Core Data, etc,
 /// you can easily build your own ``StorageEngine`` to plug into ``ObjectStorage``.
 ///
-/// A missing file returns `nil` for data and timestamps and `false` for ``keyExists(_:)``.
 /// A missing directory behaves like an empty store. Other file system errors propagate to the caller.
 public actor DiskStorageEngine: StorageEngine {
 	/// A directory on the filesystem where your ``StorageEngine``s data will be stored.
@@ -178,7 +177,8 @@ public actor DiskStorageEngine: StorageEngine {
 	/// Returns the date of creation for the file represented by the ``CacheKey``, if it exists.
 	/// - Parameters:
 	///   - key: A ``CacheKey`` for matching `Data` to a location on disk.
-	/// - Returns: The creation date, or `nil` if the key is missing.
+	/// - Returns: The creation date of the `Data` on disk if it exists,
+	/// or `nil` if there is no `Data` stored for the `CacheKey`.
 	public func createdAt(key: CacheKey) throws -> Date? {
 		do {
 			return try self.concatenatedPath(key: key)
@@ -188,10 +188,11 @@ public actor DiskStorageEngine: StorageEngine {
 		}
 	}
 
-	/// Returns the modification date for the file represented by the ``CacheKey``, if it exists.
+	/// Returns the `updatedAt` date for the file represented by the ``CacheKey``, if it exists.
 	/// - Parameters:
 	///   - key: A ``CacheKey`` for matching `Data` to a location on disk.
-	/// - Returns: The modification date, or `nil` if the key is missing.
+	/// - Returns: The `updatedAt` date of the `Data` on disk if it exists,
+	/// or `nil` if there is no `Data` stored for the ``CacheKey``.
 	public func updatedAt(key: CacheKey) throws -> Date? {
 		do {
 			return try self.concatenatedPath(key: key)
@@ -204,7 +205,8 @@ public actor DiskStorageEngine: StorageEngine {
 	/// Returns the last access date of the file for the ``CacheKey``, if it exists.
 	/// - Parameters:
 	///   - key: A ``CacheKey`` for matching `Data` to a location on disk.
-	/// - Returns: The last access date, or `nil` if the key is missing.
+	/// - Returns: The last access date of the `Data` on disk if it exists,
+	/// or `nil` if there is no `Data` stored for the ``CacheKey``.
 	public func lastAccessed(key: CacheKey) throws -> Date? {
 		do {
 			return try self.concatenatedPath(key: key)

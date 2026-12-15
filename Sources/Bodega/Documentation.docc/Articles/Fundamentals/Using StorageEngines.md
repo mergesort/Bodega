@@ -37,8 +37,6 @@ public protocol StorageEngine: Actor {
 }
 ```
 
-Read and query methods now throw. When upgrading, use `try await` and handle or propagate storage errors. A missing key still gives you `nil` from `read(key:)` and `false` from `keyExists(_:)`. An empty store returns an empty array from `allKeys()` and zero from `keyCount()`. If a custom engine's implementation can't fail, it can remain nonthrowing.
-
 Building a custom ``StorageEngine`` can be very powerful. If you create a ``StorageEngine`` such as `CoreDataStorageEngine`, `RealmStorageEngine`, or even `CloudKitStorageEngine` you can build an abstraction that plugs into ``ObjectStorage`` or Boutique, meeting the needs of your app without needing to change your app's persistence layer. ``DiskStorageEngine`` and ``SQLiteStorageEngine`` both serve as good references for building your own ``StorageEngine``.
 
 For now let's discuss Bodega's built-in ``StorageEngine`` options.
@@ -65,7 +63,7 @@ try await self.imagesStorage.write(data, key: CacheKey("red-panda.jpg"))
 let imageData = try await self.imagesStorage.read(key: CacheKey("red-panda.jpg"))
 ```
 
-The ``DiskStorageEngine`` prioritizes simplicity over speed, focusing on ease of use and debugging. The ``DiskStorageEngine`` will write a one file for every object you save to the ``DiskStorageEngine``. That makes it easy to inspect and debug any objects you're saving, with a downside of poor performance as your ``DiskStorageEngine`` grows.
+The ``DiskStorageEngine`` prioritizes simplicity over speed, focusing on ease of use and debugging. The ``DiskStorageEngine`` will write one file for every object you save to the ``DiskStorageEngine``. That makes it easy to inspect and debug any objects you're saving, with a downside of poor performance as your ``DiskStorageEngine`` grows.
 
 Initialization times vary based on the total number of objects you have saved, but a rule of thumb is that loading 1,000 objects from disk takes about 0.25 seconds. This can start to feel a bit slow if you are saving more than 2,000-3,000 objects, at which point
 it may be worth investigating an alternative ``StorageEngine``. By comparison if you're using ``SQLiteStorageEngine`` it only takes about 0.1 seconds to load 1,000 objects, the difference only growing more the more objects you have. Since ``DiskStorageEngine`` is backed by files, every operating system write or remove operation carries additional overhead, saving 10 files to disk requires 10 separate writes.
@@ -84,8 +82,6 @@ you can choose to build your own ``StorageEngine`` to plug into ``ObjectStorage`
 As the name implies, ``SQLiteStorageEngine`` is a ``StorageEngine`` based on an SQLite database. ``SQLiteStorageEngine`` is Bodega's default ``StorageEngine``, If you're not using your own persistence mechanism such as Core Data, Realm, etc, it is highly recommended you use ``SQLiteStorageEngine`` to power your ``ObjectStorage`` (or Store if you're using [Boutique](https://github.com/mergesort/Boutique)).
 
 ``SQLiteStorageEngine`` is the default because it is significantly faster than ``DiskStorageEngine``. As much as ``DiskStorageEngine`` was optimized, file system operations like writing and removing files have a relatively high cost per operation. SQLite on the other hand [has been shown](https://www.sqlite.org/fasterthanfs.html) to be significantly faster than files for storing data.
-
-When you need every record, use `readAllData()` or `readAllDataAndKeys()`. Both query the SQLite table directly, so the number of records can exceed SQLite's limit on query parameters.
 
 The simplest way to get started with ``SQLiteStorageEngine`` is to use one of the defaults.
 

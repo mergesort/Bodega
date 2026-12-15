@@ -1,15 +1,18 @@
 import Foundation
 
-/// Stores and retrieves `Codable` objects using a ``StorageEngine``.
+/// A unified layer over the primitives of a ``StorageEngine``, allowing you to read, write, and save Swift objects.
 ///
-/// Pass a storage engine to ``init(storage:)`` to choose where to persist your objects.
+/// ``ObjectStorage`` is a higher level abstraction than a ``StorageEngine``, allowing you
+/// to interact with Swift objects, never thinking about the persistence layer that's saving
+/// objects under the hood.
+///
+/// The ``SQLiteStorageEngine`` is a safe, fast, and easy database based on SQLite,
+/// but if you prefer to use your own persistence layer or want to save your objects
+/// to another location, you can use the `storage` parameter like so
 /// ```swift
 /// let storage = ObjectStorage<String>(storage: SQLiteStorageEngine.default)
 /// let title = try await storage.object(forKey: CacheKey("title"))
 /// ```
-///
-/// A missing key returns `nil`. Collection reads skip missing keys. If the engine fails
-/// or any stored value can't be decoded, the entire read throws.
 public actor ObjectStorage<Object: Codable> {
 	private let storage: StorageEngine
 
@@ -45,7 +48,11 @@ public actor ObjectStorage<Object: Codable> {
 		try await self.storage.write(dataAndKeys)
 	}
 
-	/// Returns the object for the given key, or `nil` if the key is missing.
+	/// Reads an `Object` based on the associated ``CacheKey``.
+	/// - Parameters:
+	///   - key: A ``CacheKey`` for matching an `Object`.
+	/// - Returns: The object stored if it exists,
+	/// or `nil` if there is no `Object` stored for the ``CacheKey``.
 	/// - Throws: The underlying storage or decoding error if the read fails.
 	public func object(forKey key: CacheKey) async throws -> Object? {
 		guard let data = try await self.storage.read(key: key) else { return nil }
@@ -53,7 +60,11 @@ public actor ObjectStorage<Object: Codable> {
 		return try self.decoder.decode(Object.self, from: data)
 	}
 
-	/// Returns the objects for the requested keys, skipping missing keys.
+	/// Reads `Object`s based on the associated array of ``CacheKey``s provided as a parameter.
+	/// - Parameters:
+	///   - keys: A `[CacheKey]` for matching multiple `Object`s.
+	/// - Returns: An array of `[Object]`s stored if the ``CacheKey``s exist,
+	/// and an `[]` if there are no `Object`s matching the `keys` passed in.
 	/// - Throws: The underlying storage or decoding error if the read fails.
 	public func objects(forKeys keys: [CacheKey]) async throws -> [Object] {
 		let dataItems = try await self.storage.read(keys: keys)
@@ -61,7 +72,17 @@ public actor ObjectStorage<Object: Codable> {
 		return try dataItems.map({ try self.decoder.decode(Object.self, from: $0) })
 	}
 
-	/// Returns each matching object with its key, skipping missing keys.
+	/// Reads `Object`s based on the associated array of ``CacheKey``s provided as a parameter
+	/// and returns an array `[(CacheKey, Object)]` associated with the passed in ``CacheKey``s.
+	///
+	/// This method returns the ``CacheKey`` and `Object` together in an array of `[(CacheKey, Object)]`
+	/// allowing you to know which ``CacheKey`` led to a specific `Object` being retrieved.
+	/// This can be useful in allowing manual iteration over `Object`s, but if you don't need to know
+	/// which ``CacheKey`` led to an `Object` being retrieved you can use ``objects(forKeys:)`` instead.
+	/// - Parameters:
+	///   - keys: A `[CacheKey]` for matching multiple `Object`s.
+	/// - Returns: An array of `[(CacheKey, Object)]` read if it exists,
+	/// and an empty array if there are no `Object`s matching the `keys` passed in.
 	/// - Throws: The underlying storage or decoding error if the read fails.
 	public func objectsAndKeys(keys: [CacheKey]) async throws -> [(key: CacheKey, object: Object)] {
 		var objectsAndKeys: [(key: CacheKey, object: Object)] = []
@@ -75,7 +96,8 @@ public actor ObjectStorage<Object: Codable> {
 		return objectsAndKeys
 	}
 
-	/// Returns every object in storage.
+	/// Reads all `[Object]` objects.
+	/// - Returns: An array of `[Object]`s contained in a directory.
 	/// - Throws: The underlying storage or decoding error if the read fails.
 	public func allObjects() async throws -> [Object] {
 		let dataItems = try await self.storage.readAllData()
@@ -83,7 +105,15 @@ public actor ObjectStorage<Object: Codable> {
 		return try dataItems.map({ try self.decoder.decode(Object.self, from: $0) })
 	}
 
-	/// Returns every object in storage with its key.
+	/// Reads all of the objects and returns an array
+	/// of `[(CacheKey, Object)]` associated with the ``CacheKey``.
+	///
+	/// This method returns the ``CacheKey`` and `Object` together in an array of `[(CacheKey, Object)]`
+	/// allowing you to know which ``CacheKey`` led to a specific `Object` item being retrieved.
+	/// This can be useful in allowing manual iteration over `Object`s, but if you
+	/// don't need to know which ``CacheKey`` led to an `Object` being retrieved
+	/// you can use ``allObjects()`` instead.
+	/// - Returns: An array of `Object`s and its associated ``CacheKey``s contained in a directory.
 	/// - Throws: The underlying storage or decoding error if the read fails.
 	public func allObjectsAndKeys() async throws -> [(key: CacheKey, object: Object)] {
 		let records = try await self.storage.readAllDataAndKeys()
@@ -100,7 +130,8 @@ public actor ObjectStorage<Object: Codable> {
 		try await self.storage.remove(key: key)
 	}
 
-	/// Removes the objects for the given keys.
+	/// Removes `[Object]`s from the underlying storage based on the associated array of ``CacheKey``s
+	/// provided as a parameter.
 	/// - Parameters:
 	///   - keys: A `[CacheKey]` for matching multiple `Object`s.
 	public func removeObject(forKeys keys: [CacheKey]) async throws {
@@ -129,7 +160,8 @@ public actor ObjectStorage<Object: Codable> {
 	/// Returns the date of creation for the object represented by the ``CacheKey``, if it exists.
 	/// - Parameters:
 	///   - key: A ``CacheKey`` for matching an `Object`.
-	/// - Returns: The creation date, or `nil` if the key is missing.
+	/// - Returns: The creation date of the `Object` if it exists,
+	/// or `nil` if there is no `Object` stored for the ``CacheKey``.
 	public func createdAt(forKey key: CacheKey) async throws -> Date? {
 		return try await self.storage.createdAt(key: key)
 	}
@@ -137,7 +169,8 @@ public actor ObjectStorage<Object: Codable> {
 	/// Returns the modification date for the object represented by the ``CacheKey``, if it exists.
 	/// - Parameters:
 	///   - key: A ``CacheKey`` for matching an `Object`.
-	/// - Returns: The modification date, or `nil` if the key is missing.
+	/// - Returns: The modification date of the object if it exists,
+	/// or `nil` if there is no object stored for the ``CacheKey``.
 	public func updatedAt(forKey key: CacheKey) async throws -> Date? {
 		return try await self.storage.updatedAt(key: key)
 	}
