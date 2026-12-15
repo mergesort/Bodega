@@ -1,6 +1,6 @@
 # Using StorageEngines
 
-The ``StorageEngine`` is at the heart of what makes Bodega, Bodega.  
+The ``StorageEngine`` is at the heart of what makes Bodega, Bodega.
 
 ## Overview
 
@@ -8,34 +8,36 @@ A ``StorageEngine`` represents a data storage mechanism for persisting data. A `
 
 This library has two implementations of ``StorageEngine``, ``DiskStorageEngine`` and ``SQLiteStorageEngine``, both of which we'll discuss below. Each can serve as inspiration if you want to build a ``StorageEngine`` for your own persistence mechanism such as Realm, CoreData, CloudKit, etc.
 
-``DiskStorageEngine`` takes `Data` and saves it to disk using file system operations. ``SQLiteStorageEngine`` takes `Data` and transparently saves it to an SQLite database. This is fundamentally how a ``StorageEngine`` works, the protocol provides a blueprint for how to map Swift values and objects to `Data`, and how to map `Data` back to Swift types. 
+``DiskStorageEngine`` takes `Data` and saves it to disk using file system operations. ``SQLiteStorageEngine`` takes `Data` and transparently saves it to an SQLite database. This is fundamentally how a ``StorageEngine`` works, the protocol provides a blueprint for how to map Swift values and objects to `Data`, and how to map `Data` back to Swift types.
 
 If your app already has a persistence layer then you can create a ``StorageEngine`` by conforming to the ``StorageEngine`` protocol.
 
 ```swift
 public protocol StorageEngine: Actor {
-    func write(_ data: Data, key: CacheKey) async throws
-    func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) async throws
+	func write(_ data: Data, key: CacheKey) async throws
+	func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) async throws
 
-    func read(key: CacheKey) async -> Data?
-    func read(keys: [CacheKey]) async -> [Data]
-    func readDataAndKeys(keys: [CacheKey]) async -> [(key: CacheKey, data: Data)]
-    func readAllData() async -> [Data]
-    func readAllDataAndKeys() async -> [(key: CacheKey, data: Data)]
+	func read(key: CacheKey) async throws -> Data?
+	func read(keys: [CacheKey]) async throws -> [Data]
+	func readDataAndKeys(keys: [CacheKey]) async throws -> [(key: CacheKey, data: Data)]
+	func readAllData() async throws -> [Data]
+	func readAllDataAndKeys() async throws -> [(key: CacheKey, data: Data)]
 
-    func remove(key: CacheKey) async throws
-    func remove(keys: [CacheKey]) async throws
-    func removeAllData() async throws
+	func remove(key: CacheKey) async throws
+	func remove(keys: [CacheKey]) async throws
+	func removeAllData() async throws
 
-    func keyExists(_ key: CacheKey) async -> Bool
-    func keysExist(_ keys: [CacheKey]) async -> [CacheKey]
-    func keyCount() async -> Int
-    func allKeys() async -> [CacheKey]
+	func keyExists(_ key: CacheKey) async throws -> Bool
+	func keysExist(_ keys: [CacheKey]) async throws -> [CacheKey]
+	func keyCount() async throws -> Int
+	func allKeys() async throws -> [CacheKey]
 
-    func createdAt(key: CacheKey) async -> Date?
-    func updatedAt(key: CacheKey) async -> Date?
+	func createdAt(key: CacheKey) async throws -> Date?
+	func updatedAt(key: CacheKey) async throws -> Date?
 }
 ```
+
+Read and query methods now throw. When upgrading, use `try await` and handle or propagate storage errors. A missing key still gives you `nil` from `read(key:)` and `false` from `keyExists(_:)`. An empty store returns an empty array from `allKeys()` and zero from `keyCount()`. If a custom engine's implementation can't fail, it can remain nonthrowing.
 
 Building a custom ``StorageEngine`` can be very powerful. If you create a ``StorageEngine`` such as `CoreDataStorageEngine`, `RealmStorageEngine`, or even `CloudKitStorageEngine` you can build an abstraction that plugs into ``ObjectStorage`` or Boutique, meeting the needs of your app without needing to change your app's persistence layer. ``DiskStorageEngine`` and ``SQLiteStorageEngine`` both serve as good references for building your own ``StorageEngine``.
 
@@ -60,7 +62,7 @@ As with any other ``StorageEngine`` you'll then be able to read or write data to
 try await self.imagesStorage.write(data, key: CacheKey("red-panda.jpg"))
 
 // Read data from disk
-try await self.imagesStorage.read(key: CacheKey("red-panda.jpg"))
+let imageData = try await self.imagesStorage.read(key: CacheKey("red-panda.jpg"))
 ```
 
 The ``DiskStorageEngine`` prioritizes simplicity over speed, focusing on ease of use and debugging. The ``DiskStorageEngine`` will write a one file for every object you save to the ``DiskStorageEngine``. That makes it easy to inspect and debug any objects you're saving, with a downside of poor performance as your ``DiskStorageEngine`` grows.
@@ -82,6 +84,8 @@ you can choose to build your own ``StorageEngine`` to plug into ``ObjectStorage`
 As the name implies, ``SQLiteStorageEngine`` is a ``StorageEngine`` based on an SQLite database. ``SQLiteStorageEngine`` is Bodega's default ``StorageEngine``, If you're not using your own persistence mechanism such as Core Data, Realm, etc, it is highly recommended you use ``SQLiteStorageEngine`` to power your ``ObjectStorage`` (or Store if you're using [Boutique](https://github.com/mergesort/Boutique)).
 
 ``SQLiteStorageEngine`` is the default because it is significantly faster than ``DiskStorageEngine``. As much as ``DiskStorageEngine`` was optimized, file system operations like writing and removing files have a relatively high cost per operation. SQLite on the other hand [has been shown](https://www.sqlite.org/fasterthanfs.html) to be significantly faster than files for storing data.
+
+When you need every record, use `readAllData()` or `readAllDataAndKeys()`. Both query the SQLite table directly, so the number of records can exceed SQLite's limit on query parameters.
 
 The simplest way to get started with ``SQLiteStorageEngine`` is to use one of the defaults.
 
