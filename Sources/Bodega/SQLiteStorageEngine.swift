@@ -21,7 +21,7 @@ import SQLite
 /// but if that database is storing important data and fails to initialize
 /// then the app will likely not function as the user expects.
 /// ```
-/// let storageEngine = SQLiteStorageEngine(directory: .documents(appending: "Notes))!
+/// let storageEngine = SQLiteStorageEngine(directory: .documents(appendingPath: "Notes"))!
 /// ```
 /// The alternate experience is to continue running the app with a database not capable of saving data,
 /// an equally bad if not more confusing experience for a user.
@@ -29,311 +29,310 @@ import SQLite
 /// One alternative is to make the initializer `throw`, and that's a perfectly reasonable tradeoff.
 /// While that is doable, I believe it's very unlikely the caller will have specific remedies for
 /// specific SQLite errors, so for simplicity I've made the initializer return an optional ``SQLiteStorageEngine``.
-/// Reads throw on query, iteration, and row-decoding errors rather than returning empty results.
+///
+/// Reads throw if a query fails or a row can't be decoded. A successful query with
+/// no matches returns `nil`, `false`, or an empty collection, depending on the method.
 public actor SQLiteStorageEngine: StorageEngine {
-    private let connection: Connection
+	private let connection: Connection
 
-    /// A directory on the filesystem where your ``StorageEngine``s data will be stored.
-    private let directory: FileManager.Directory
+	/// A directory on the filesystem where your ``StorageEngine``s data will be stored.
+	private let directory: FileManager.Directory
 
-    /// Initializes a new ``SQLiteStorageEngine`` for persisting `Data` to disk.
-    ///
-    /// - Parameter directory: A directory on the filesystem where your files will be written to.
-    /// `FileManager.Directory` is a type-safe wrapper around URL that provides sensible defaults like
-    ///  `.documents(appendingPath:)`, `.caches(appendingPath:)`, and more.
-    public init?(directory: FileManager.Directory, databaseFilename filename: String = "data") {
-        self.directory = directory
+	/// Initializes a new ``SQLiteStorageEngine`` for persisting `Data` to disk.
+	///
+	/// - Parameter directory: A directory on the filesystem where your files will be written to.
+	/// `FileManager.Directory` is a type-safe wrapper around URL that provides sensible defaults like
+	///  `.documents(appendingPath:)`, `.caches(appendingPath:)`, and more.
+	public init?(directory: FileManager.Directory, databaseFilename filename: String = "data") {
+		self.directory = directory
 
-        do {
-            if !Self.directoryExists(atURL: directory.url) {
-                try Self.createDirectory(url: directory.url)
-            }
+		do {
+			if !Self.directoryExists(atURL: directory.url) {
+				try Self.createDirectory(url: directory.url)
+			}
 
-            self.connection = try Connection(directory.url.appendingPathComponent(filename).appendingPathExtension("sqlite3").absoluteString)
-            self.connection.busyTimeout = 3
+			let databaseURL = directory.url.appendingPathComponent(filename).appendingPathExtension("sqlite3")
 
-            try self.connection.run(Self.storageTable.create(ifNotExists: true) { table in
-                table.column(Self.expressions.keyRow, primaryKey: true)
-                table.column(Self.expressions.dataRow)
-                table.column(Self.expressions.createdAtRow, defaultValue: Date())
-                table.column(Self.expressions.updatedAtRow, defaultValue: Date())
-            })
-        } catch {
-            return nil
-        }
-    }
+			self.connection = try Connection(databaseURL.absoluteString)
 
-    /// Writes `Data` to the database with an associated ``CacheKey``.
-    /// - Parameters:
-    ///   - data: The `Data` being stored to disk.
-    ///   - key: A ``CacheKey`` for matching `Data`.
-    public func write(_ data: Data, key: CacheKey) throws {
-        let values = [
-            Self.expressions.keyRow <- key.rawValue,
-            Self.expressions.dataRow <- data,
-            Self.expressions.updatedAtRow <- Date()
-        ]
+			self.connection.busyTimeout = 3
 
-        if try self.keyExists(key) {
-            try self.connection.run(
-                Self.storageTable
-                    .filter(Self.expressions.keyRow == key.rawValue)
-                    .update(values)
-            )
-        } else {
-            try self.connection.run(
-                Self.storageTable.insert(values)
-            )
-        }
-    }
+			let createTable = Self.storageTable.create(ifNotExists: true) { table in
+				table.column(Self.expressions.keyRow, primaryKey: true)
+				table.column(Self.expressions.dataRow)
+				table.column(Self.expressions.createdAtRow, defaultValue: Date())
+				table.column(Self.expressions.updatedAtRow, defaultValue: Date())
+			}
 
-    /// Writes an array of `Data` items to the database with their associated ``CacheKey`` from the tuple.
-    /// - Parameters:
-    ///   - dataAndKeys: An array of the `[(CacheKey, Data)]` to store
-    ///   multiple `Data` items with their associated keys at once.
-    public func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) throws {
-        guard !dataAndKeys.isEmpty else { return }
+			try self.connection.run(createTable)
+		} catch {
+			return nil
+		}
+	}
 
-        let values = dataAndKeys.map({[
-            Self.expressions.keyRow <- $0.key.rawValue,
-            Self.expressions.dataRow <- $0.data,
-            Self.expressions.updatedAtRow <- Date()
-        ]})
+	/// Writes `Data` to the database with an associated ``CacheKey``.
+	/// - Parameters:
+	///   - data: The `Data` being stored to disk.
+	///   - key: A ``CacheKey`` for matching `Data`.
+	public func write(_ data: Data, key: CacheKey) throws {
+		let values = [
+			Self.expressions.keyRow <- key.rawValue,
+			Self.expressions.dataRow <- data,
+			Self.expressions.updatedAtRow <- Date()
+		]
 
-        try self.connection.run(
-            Self.storageTable.insertMany(or: .replace, values)
-        )
-    }
+		if try self.keyExists(key) {
+			try self.connection.run(
+				Self.storageTable
+					.filter(Self.expressions.keyRow == key.rawValue)
+					.update(values)
+			)
+		} else {
+			try self.connection.run(
+				Self.storageTable.insert(values)
+			)
+		}
+	}
 
-    /// Reads `Data` from disk based on the associated ``CacheKey``.
-    /// - Parameters:
-    ///   - key: A ``CacheKey`` for matching `Data`.
-    /// - Returns: The `Data` stored if it exists, nil if there is no `Data` stored for the `CacheKey`.
-    public func read(key: CacheKey) throws -> Data? {
-        let query = Self.storageTable
-            .select(Self.expressions.dataRow)
-            .filter(Self.expressions.keyRow == key.rawValue)
-            .limit(1)
+	/// Writes an array of `Data` items to the database with their associated ``CacheKey`` from the tuple.
+	/// - Parameters:
+	///   - dataAndKeys: An array of the `[(CacheKey, Data)]` to store
+	///   multiple `Data` items with their associated keys at once.
+	public func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) throws {
+		guard !dataAndKeys.isEmpty else { return }
 
-        return try self.connection.pluck(query)?.get(Self.expressions.dataRow)
-    }
+		let values = dataAndKeys.map({ item in
+			[
+				Self.expressions.keyRow <- item.key.rawValue,
+				Self.expressions.dataRow <- item.data,
+				Self.expressions.updatedAtRow <- Date()
+			]
+		})
 
-    /// Reads `Data` items based on the associated array of ``CacheKey``s provided as a parameter.
-    /// - Parameters:
-    ///   - keys: A `[CacheKey]` for matching multiple `Data` items.
-    /// - Returns: An array of `[Data]` stored on disk if the `CacheKey`s exist,
-    /// and an `[]` if there is no `Data` matching the `keys` passed in.
-    public func read(keys: [CacheKey]) async throws -> [Data] {
-        let query = Self.storageTable.select(Self.expressions.dataRow)
-            .where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
-            .limit(keys.count)
+		try self.connection.run(
+			Self.storageTable.insertMany(or: .replace, values)
+		)
+	}
 
-        return try self.connection.prepareRowIterator(query)
-            .map({ try $0.get(Self.expressions.dataRow) })
-    }
+	/// Reads `Data` from disk based on the associated ``CacheKey``.
+	/// - Parameters:
+	///   - key: A ``CacheKey`` for matching `Data`.
+	/// - Returns: The `Data` stored if it exists, nil if there is no `Data` stored for the `CacheKey`.
+	public func read(key: CacheKey) throws -> Data? {
+		let query = Self.storageTable
+			.select(Self.expressions.dataRow)
+			.filter(Self.expressions.keyRow == key.rawValue)
+			.limit(1)
 
-    /// Reads `Data` from disk based on the associated ``CacheKey``.
-    /// - Parameters:
-    ///   - key: A ``CacheKey`` for matching `Data`.
-    /// - Returns: The `Data` stored if it exists, nil if there is no `Data` stored for the `CacheKey`.
+		return try self.connection.pluck(query)?.get(Self.expressions.dataRow)
+	}
 
-    /// This method returns the ``CacheKey`` and `Data` together in a tuple of `[(CacheKey, Data)]`
-    /// allowing you to know which ``CacheKey`` led to a specific `Data` item being retrieved.
-    /// This can be useful in allowing manual iteration over data, but if you don't need
-    /// to know which ``CacheKey`` that led to a piece of `Data` being retrieved
-    ///  you can use ``read(keys:)`` instead.
-    /// - Parameters:
-    ///   - keys: A `[CacheKey]` for matching multiple `Data` items.
-    /// - Returns: An array of `[(CacheKey, Data)]` if the `CacheKey`s exist,
-    /// and an empty array if there are no `Data` items matching the `keys` passed in.
-    public func readDataAndKeys(keys: [CacheKey]) throws -> [(key: CacheKey, data: Data)] {
-        let query = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
-            .where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
-            .limit(keys.count)
+	/// Reads `Data` items based on the associated array of ``CacheKey``s provided as a parameter.
+	/// - Parameters:
+	///   - keys: A `[CacheKey]` for matching multiple `Data` items.
+	/// - Returns: An array of `[Data]` stored on disk if the `CacheKey`s exist,
+	/// and an `[]` if there is no `Data` matching the `keys` passed in.
+	public func read(keys: [CacheKey]) async throws -> [Data] {
+		let query = Self.storageTable.select(Self.expressions.dataRow)
+			.where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
+			.limit(keys.count)
 
-        return try self.connection.prepareRowIterator(query).map({ row in
-            (
-                key: CacheKey(verbatim: try row.get(Self.expressions.keyRow)),
-                data: try row.get(Self.expressions.dataRow)
-            )
-        })
-    }
+		return try self.connection.prepareRowIterator(query)
+			.map({ try $0.get(Self.expressions.dataRow) })
+	}
 
-    /// Reads all the `[Data]` located in the database.
-    /// - Returns: An array of the `[Data]` contained in the database.
-    public func readAllData() async throws -> [Data] {
-        let query = Self.storageTable.select(Self.expressions.dataRow)
+	/// Returns the data and key for each matching row. Missing keys are omitted.
+	/// - Throws: A query or row decoding error if the read fails.
+	public func readDataAndKeys(keys: [CacheKey]) throws -> [(key: CacheKey, data: Data)] {
+		let query = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
+			.where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
+			.limit(keys.count)
 
-        return try self.connection.prepareRowIterator(query)
-            .map({ try $0.get(Self.expressions.dataRow) })
-    }
+		return try self.connection.prepareRowIterator(query).map({ row in
+			(
+				key: CacheKey(verbatim: try row.get(Self.expressions.keyRow)),
+				data: try row.get(Self.expressions.dataRow)
+			)
+		})
+	}
 
-    /// Reads all the `Data` located in the database and returns an array
-    /// of `[(CacheKey, Data)]` tuples associated with the ``CacheKey``.
-    ///
-    /// This method returns the ``CacheKey`` and `Data` together in an array of `[(CacheKey, Data)]`
-    /// allowing you to know which ``CacheKey`` led to a specific `Data` item being retrieved.
-    /// This can be useful in allowing manual iteration over `Data` items, but if you don't need
-    /// to know which ``CacheKey`` led to a piece of `Data` being retrieved
-    /// you can use ``readAllData()`` instead.
-    /// - Returns: An array of the `[Data]` and it's associated ``CacheKey``s.
-    public func readAllDataAndKeys() async throws -> [(key: CacheKey, data: Data)] {
-        let query = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
+	/// Reads all the `[Data]` located in the database.
+	/// - Returns: An array of the `[Data]` contained in the database.
+	public func readAllData() async throws -> [Data] {
+		let query = Self.storageTable.select(Self.expressions.dataRow)
 
-        return try self.connection.prepareRowIterator(query).map({ row in
-            (
-                key: CacheKey(verbatim: try row.get(Self.expressions.keyRow)),
-                data: try row.get(Self.expressions.dataRow)
-            )
-        })
-    }
+		return try self.connection.prepareRowIterator(query)
+			.map({ try $0.get(Self.expressions.dataRow) })
+	}
 
-    /// Removes `Data` from disk based on the associated ``CacheKey``.
-    /// - Parameters:
-    ///   - key: A ``CacheKey`` for finding the `Data` to remove.
-    public func remove(key: CacheKey) throws {
-        let deleteQuery = Self.storageTable.filter(Self.expressions.keyRow == key.rawValue)
-        try self.connection.run(deleteQuery.delete())
-    }
+	/// Reads all the `Data` located in the database and returns an array
+	/// of `[(CacheKey, Data)]` tuples associated with the ``CacheKey``.
+	///
+	/// This method returns the ``CacheKey`` and `Data` together in an array of `[(CacheKey, Data)]`
+	/// allowing you to know which ``CacheKey`` led to a specific `Data` item being retrieved.
+	/// This can be useful in allowing manual iteration over `Data` items, but if you don't need
+	/// to know which ``CacheKey`` led to a piece of `Data` being retrieved
+	/// you can use ``readAllData()`` instead.
+	/// - Returns: An array of the `[Data]` and its associated ``CacheKey``s.
+	public func readAllDataAndKeys() async throws -> [(key: CacheKey, data: Data)] {
+		let query = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
 
-    /// Removes `Data` items from the database based on the associated array of ``CacheKey``s provided as a parameter.
-    /// - Parameters:
-    ///   - keys: A `[CacheKey]` for matching multiple `Data` items to remove.
-    public func remove(keys: [CacheKey]) throws {
-        guard !keys.isEmpty else { return }
+		return try self.connection.prepareRowIterator(query).map({ row in
+			(
+				key: CacheKey(verbatim: try row.get(Self.expressions.keyRow)),
+				data: try row.get(Self.expressions.dataRow)
+			)
+		})
+	}
 
-        let deleteQuery = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
-            .where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
-            .limit(keys.count)
+	/// Removes `Data` from disk based on the associated ``CacheKey``.
+	/// - Parameters:
+	///   - key: A ``CacheKey`` for finding the `Data` to remove.
+	public func remove(key: CacheKey) throws {
+		let deleteQuery = Self.storageTable.filter(Self.expressions.keyRow == key.rawValue)
 
-        try self.connection.run(deleteQuery.delete())
-    }
+		try self.connection.run(deleteQuery.delete())
+	}
 
-    /// Removes all the `Data` items from the database.
-    public func removeAllData() throws {
-        try self.connection.run(Self.storageTable.delete())
-        do {
-            try self.connection.vacuum()
-        } catch {
-            // We don't want the function to throw if vacuuming fails, so we treat it like a no-op.
-        }
-    }
+	/// Removes `Data` items from the database based on the associated array of ``CacheKey``s provided as a parameter.
+	/// - Parameters:
+	///   - keys: A `[CacheKey]` for matching multiple `Data` items to remove.
+	public func remove(keys: [CacheKey]) throws {
+		guard !keys.isEmpty else { return }
 
-    /// Checks whether a value with a key is persisted.
-    /// - Parameter key: The key to for existence.
-    /// - Returns: If the key exists the function returns true, false if it does not.
-    public func keyExists(_ key: CacheKey) throws -> Bool {
-        let query = Self.storageTable
-            .select(Self.expressions.keyRow)
-            .filter(Self.expressions.keyRow == key.rawValue)
-            .limit(1)
+		let deleteQuery = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
+			.where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
+			.limit(keys.count)
 
-        return try self.connection.pluck(query) != nil
-    }
+		try self.connection.run(deleteQuery.delete())
+	}
 
-    /// Filters the provided keys to return only the ones that exist in the engine
-    /// - Parameter keys: The list of keys to check for existence.
-    /// - Returns: An array of keys that exist. This value is always a subset of the `keys` passed in.
-    public func keysExist(_ keys: [CacheKey]) async throws -> [CacheKey] {
-        let query = Self.storageTable
-            .select(Self.expressions.keyRow)
-            .filter(keys.map(\.rawValue).contains(Self.expressions.keyRow))
+	/// Removes all the `Data` items from the database.
+	public func removeAllData() throws {
+		try self.connection.run(Self.storageTable.delete())
 
-        return try self.connection.prepareRowIterator(query)
-            .map({ CacheKey(verbatim: try $0.get(Self.expressions.keyRow)) })
-    }
+		do {
+			try self.connection.vacuum()
+		} catch {
+			// We don't want the function to throw if vacuuming fails, so we treat it like a no-op.
+		}
+	}
 
-    /// Iterates through the database to find the total number of `Data` items.
-    /// - Returns: The file/key count.
-    public func keyCount() async throws -> Int {
-        return try self.connection.scalar(
-            Self.storageTable.select(
-                Self.expressions.keyRow.distinct.count
-            )
-        )
-    }
+	/// Checks whether a value with a key is persisted.
+	/// - Parameter key: The key to check for existence.
+	/// - Returns: If the key exists the function returns true, false if it does not.
+	public func keyExists(_ key: CacheKey) throws -> Bool {
+		let query = Self.storageTable
+			.select(Self.expressions.keyRow)
+			.filter(Self.expressions.keyRow == key.rawValue)
+			.limit(1)
 
-    /// Iterates through the database to find all of the keys.
-    /// - Returns: An array of the keys contained in a directory.
-    public func allKeys() throws -> [CacheKey] {
-        let query = Self.storageTable.select(Self.expressions.keyRow)
+		return try self.connection.pluck(query) != nil
+	}
 
-        return try self.connection.prepareRowIterator(query)
-            .map({ CacheKey(verbatim: try $0.get(Self.expressions.keyRow)) })
-    }
+	/// Filters the provided keys to return only the ones that exist in the engine
+	/// - Parameter keys: The list of keys to check for existence.
+	/// - Returns: An array of keys that exist. This value is always a subset of the `keys` passed in.
+	public func keysExist(_ keys: [CacheKey]) async throws -> [CacheKey] {
+		let query = Self.storageTable
+			.select(Self.expressions.keyRow)
+			.filter(keys.map(\.rawValue).contains(Self.expressions.keyRow))
 
-    /// Returns the date of creation for the `Data` item matching the ``CacheKey``, if it exists.
-    /// - Parameters:
-    ///   - key: A ``CacheKey`` for matching `Data`.
-    /// - Returns: The creation date of the `Data` on disk if it exists, nil if there is no `Data` stored for the ``CacheKey``.
-    public func createdAt(key: CacheKey) throws -> Date? {
-        let query = Self.storageTable
-            .select(Self.expressions.createdAtRow)
-            .filter(Self.expressions.keyRow == key.rawValue)
-            .limit(1)
+		return try self.connection.prepareRowIterator(query)
+			.map({ CacheKey(verbatim: try $0.get(Self.expressions.keyRow)) })
+	}
 
-        return try self.connection.pluck(query)?.get(Self.expressions.createdAtRow)
-    }
+	/// Iterates through the database to find the total number of `Data` items.
+	/// - Returns: The file/key count.
+	public func keyCount() async throws -> Int {
+		return try self.connection.scalar(
+			Self.storageTable.select(
+				Self.expressions.keyRow.distinct.count
+			)
+		)
+	}
 
-    /// Returns the modification date for the `Data` item matching the ``CacheKey``, if it exists.
-    /// - Parameters:
-    ///   - key: A ``CacheKey`` for matching `Data`.
-    /// - Returns: The modification date of the `Data` on disk if it exists, nil if there is no `Data` stored for the ``CacheKey``.
-    public func updatedAt(key: CacheKey) throws -> Date? {
-        let query = Self.storageTable
-            .select(Self.expressions.updatedAtRow)
-            .filter(Self.expressions.keyRow == key.rawValue)
-            .limit(1)
+	/// Iterates through the database to find all of the keys.
+	/// - Returns: An array of the keys in the database.
+	public func allKeys() throws -> [CacheKey] {
+		let query = Self.storageTable.select(Self.expressions.keyRow)
 
-        return try self.connection.pluck(query)?.get(Self.expressions.updatedAtRow)
-    }
+		return try self.connection.prepareRowIterator(query)
+			.map({ CacheKey(verbatim: try $0.get(Self.expressions.keyRow)) })
+	}
+
+	/// Returns the date of creation for the `Data` item matching the ``CacheKey``, if it exists.
+	/// - Parameters:
+	///   - key: A ``CacheKey`` for matching `Data`.
+	/// - Returns: The creation date, or `nil` if the key is missing.
+	public func createdAt(key: CacheKey) throws -> Date? {
+		let query = Self.storageTable
+			.select(Self.expressions.createdAtRow)
+			.filter(Self.expressions.keyRow == key.rawValue)
+			.limit(1)
+
+		return try self.connection.pluck(query)?.get(Self.expressions.createdAtRow)
+	}
+
+	/// Returns the modification date for the `Data` item matching the ``CacheKey``, if it exists.
+	/// - Parameters:
+	///   - key: A ``CacheKey`` for matching `Data`.
+	/// - Returns: The modification date, or `nil` if the key is missing.
+	public func updatedAt(key: CacheKey) throws -> Date? {
+		let query = Self.storageTable
+			.select(Self.expressions.updatedAtRow)
+			.filter(Self.expressions.keyRow == key.rawValue)
+			.limit(1)
+
+		return try self.connection.pluck(query)?.get(Self.expressions.updatedAtRow)
+	}
 }
+
+// MARK: Private
 
 private extension SQLiteStorageEngine {
-    static var storageTable: Table {
-        Table("data")
-    }
+	static var storageTable: Table {
+		Table("data")
+	}
+
+	static var expressions: Expressions {
+		Expressions()
+	}
+
+	static func directoryExists(atURL url: URL) -> Bool {
+		var isDirectory: ObjCBool = true
+
+		return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+	}
+
+	static func createDirectory(url: URL) throws {
+		try FileManager.default
+			.createDirectory(
+				at: url,
+				withIntermediateDirectories: true,
+				attributes: nil
+			)
+	}
 }
+
+// MARK: SQLiteStorageEngine.Expressions
 
 private extension SQLiteStorageEngine {
-    struct Expressions {}
+	struct Expressions {
+		var keyRow: SQLite.Expression<String> {
+			SQLite.Expression<String>("key")
+		}
 
-    static var expressions: Expressions {
-        Expressions()
-    }
-}
+		var dataRow: SQLite.Expression<Data> {
+			SQLite.Expression<Data>("value")
+		}
 
-private extension SQLiteStorageEngine.Expressions {
-    var keyRow: SQLite.Expression<String> {
-        SQLite.Expression<String>("key")
-    }
+		var createdAtRow: SQLite.Expression<Date> {
+			SQLite.Expression<Date>("createdAt")
+		}
 
-    var dataRow: SQLite.Expression<Data> {
-        SQLite.Expression<Data>("value")
-    }
-
-    var createdAtRow: SQLite.Expression<Date> {
-        SQLite.Expression<Date>("createdAt")
-    }
-
-    var updatedAtRow: SQLite.Expression<Date> {
-        SQLite.Expression<Date>("updatedAt")
-    }
-}
-
-private extension SQLiteStorageEngine {
-    static func directoryExists(atURL url: URL) -> Bool {
-        var isDirectory: ObjCBool = true
-
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-    }
-
-    static func createDirectory(url: URL) throws {
-        try FileManager.default
-            .createDirectory(
-                at: url,
-                withIntermediateDirectories: true,
-                attributes: nil
-            )
-    }
+		var updatedAtRow: SQLite.Expression<Date> {
+			SQLite.Expression<Date>("updatedAt")
+		}
+	}
 }
