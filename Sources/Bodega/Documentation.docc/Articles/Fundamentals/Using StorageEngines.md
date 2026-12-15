@@ -1,6 +1,6 @@
 # Using StorageEngines
 
-The ``StorageEngine`` is at the heart of what makes Bodega, Bodega.  
+The ``StorageEngine`` is at the heart of what makes Bodega, Bodega.
 
 ## Overview
 
@@ -8,32 +8,32 @@ A ``StorageEngine`` represents a data storage mechanism for persisting data. A `
 
 This library has two implementations of ``StorageEngine``, ``DiskStorageEngine`` and ``SQLiteStorageEngine``, both of which we'll discuss below. Each can serve as inspiration if you want to build a ``StorageEngine`` for your own persistence mechanism such as Realm, CoreData, CloudKit, etc.
 
-``DiskStorageEngine`` takes `Data` and saves it to disk using file system operations. ``SQLiteStorageEngine`` takes `Data` and transparently saves it to an SQLite database. This is fundamentally how a ``StorageEngine`` works, the protocol provides a blueprint for how to map Swift values and objects to `Data`, and how to map `Data` back to Swift types. 
+``DiskStorageEngine`` takes `Data` and saves it to disk using file system operations. ``SQLiteStorageEngine`` takes `Data` and transparently saves it to an SQLite database. This is fundamentally how a ``StorageEngine`` works, the protocol provides a blueprint for how to map Swift values and objects to `Data`, and how to map `Data` back to Swift types.
 
 If your app already has a persistence layer then you can create a ``StorageEngine`` by conforming to the ``StorageEngine`` protocol.
 
 ```swift
 public protocol StorageEngine: Actor {
-    func write(_ data: Data, key: CacheKey) async throws
-    func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) async throws
+	func write(_ data: Data, key: CacheKey) async throws
+	func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) async throws
 
-    func read(key: CacheKey) async -> Data?
-    func read(keys: [CacheKey]) async -> [Data]
-    func readDataAndKeys(keys: [CacheKey]) async -> [(key: CacheKey, data: Data)]
-    func readAllData() async -> [Data]
-    func readAllDataAndKeys() async -> [(key: CacheKey, data: Data)]
+	func read(key: CacheKey) async throws -> Data?
+	func read(keys: [CacheKey]) async throws -> [Data]
+	func readDataAndKeys(keys: [CacheKey]) async throws -> [(key: CacheKey, data: Data)]
+	func readAllData() async throws -> [Data]
+	func readAllDataAndKeys() async throws -> [(key: CacheKey, data: Data)]
 
-    func remove(key: CacheKey) async throws
-    func remove(keys: [CacheKey]) async throws
-    func removeAllData() async throws
+	func remove(key: CacheKey) async throws
+	func remove(keys: [CacheKey]) async throws
+	func removeAllData() async throws
 
-    func keyExists(_ key: CacheKey) async -> Bool
-    func keysExist(_ keys: [CacheKey]) async -> [CacheKey]
-    func keyCount() async -> Int
-    func allKeys() async -> [CacheKey]
+	func keyExists(_ key: CacheKey) async throws -> Bool
+	func keysExist(_ keys: [CacheKey]) async throws -> [CacheKey]
+	func keyCount() async throws -> Int
+	func allKeys() async throws -> [CacheKey]
 
-    func createdAt(key: CacheKey) async -> Date?
-    func updatedAt(key: CacheKey) async -> Date?
+	func createdAt(key: CacheKey) async throws -> Date?
+	func updatedAt(key: CacheKey) async throws -> Date?
 }
 ```
 
@@ -60,10 +60,10 @@ As with any other ``StorageEngine`` you'll then be able to read or write data to
 try await self.imagesStorage.write(data, key: CacheKey("red-panda.jpg"))
 
 // Read data from disk
-await self.imagesStorage.read(key: CacheKey("red-panda.jpg"))
+let imageData = try await self.imagesStorage.read(key: CacheKey("red-panda.jpg"))
 ```
 
-The ``DiskStorageEngine`` prioritizes simplicity over speed, focusing on ease of use and debugging. The ``DiskStorageEngine`` will write a one file for every object you save to the ``DiskStorageEngine``. That makes it easy to inspect and debug any objects you're saving, with a downside of poor performance as your ``DiskStorageEngine`` grows.
+The ``DiskStorageEngine`` prioritizes simplicity over speed, focusing on ease of use and debugging. The ``DiskStorageEngine`` will write one file for every object you save to the ``DiskStorageEngine``. That makes it easy to inspect and debug any objects you're saving, with a downside of poor performance as your ``DiskStorageEngine`` grows.
 
 Initialization times vary based on the total number of objects you have saved, but a rule of thumb is that loading 1,000 objects from disk takes about 0.25 seconds. This can start to feel a bit slow if you are saving more than 2,000-3,000 objects, at which point
 it may be worth investigating an alternative ``StorageEngine``. By comparison if you're using ``SQLiteStorageEngine`` it only takes about 0.1 seconds to load 1,000 objects, the difference only growing more the more objects you have. Since ``DiskStorageEngine`` is backed by files, every operating system write or remove operation carries additional overhead, saving 10 files to disk requires 10 separate writes.

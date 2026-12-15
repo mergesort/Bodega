@@ -25,7 +25,7 @@ Bodega is fully usable and useful on its own, but it's also the foundation of [B
 
 ### Getting Started
 
-Bodega provides two types of storage primitives for you, `StorageEngine` and `ObjectStorage`. A `StorageEngine` writes `Data` to a persistence layer, while `ObjectStorage ` works with Swift types that conform to `Codable`. A `StorageEngine` can save items to disk, SQLite, or even your own database, while `ObjectStorage` offers a unified layer over `StorageEngine`s, providing a single API for saving objects to any `StorageEngine` you choose. `Bodega` offers `DiskStorageEngine` and `SQLiteStorageEngine` by default, or you can even build a `StorageEngine` based on your app's server or a service like CloudKit if you want a simple way to interface with your API. You can even compose storage engines to create a complex data pipeline that hits your API and saves items into a database, all in one API call. The possibilities are endless!
+Bodega provides two types of storage primitives for you, `StorageEngine` and `ObjectStorage`. A `StorageEngine` writes `Data` to a persistence layer, while `ObjectStorage` works with Swift types that conform to `Codable`. A `StorageEngine` can save items to disk, SQLite, or even your own database, while `ObjectStorage` offers a unified layer over `StorageEngine`s, providing a single API for saving objects to any `StorageEngine` you choose. `Bodega` offers `DiskStorageEngine` and `SQLiteStorageEngine` by default, or you can even build a `StorageEngine` based on your app's server or a service like CloudKit if you want a simple way to interface with your API. You can even compose storage engines to create a complex data pipeline that hits your API and saves items into a database, all in one API call. The possibilities are endless!
 
 ---
 
@@ -33,19 +33,14 @@ Bodega provides two types of storage primitives for you, `StorageEngine` and `Ob
 
 ```swift
 // Initialize a SQLiteStorageEngine to save data to an SQLite database.
-let storage = SQLiteStorageEngine(
-    directory: .documents(appendingPath: "Quotes")
-)
+let storage = SQLiteStorageEngine.default(appendingPath: "Quotes")
 
 // Alternatively Bodega provides a DiskStorageEngine out of the box too.
 // It has the same API but uses the file system to store objects. ¹
-let storage = DiskStorageEngine(
-    directory: .documents(appendingPath: "Quotes")
-)
 
 // CacheKeys can be generated from a String or URL.
 // URLs will be reformatted into a file system safe format before writing to disk.
-let url = URL(string: "https://redpanda.club/dope-quotes/dolly-parton")
+let url = URL(string: "https://redpanda.club/dope-quotes/dolly-parton")!
 let cacheKey = CacheKey(url: url)
 let data = Data("Find out who you are. And do it on purpose. - Dolly Parton".utf8)
 
@@ -53,37 +48,38 @@ let data = Data("Find out who you are. And do it on purpose. - Dolly Parton".utf
 try await storage.write(data, key: cacheKey)
 
 // Read data from disk
-let readData = await storage.read(key: cacheKey)
+let readData = try await storage.read(key: cacheKey)
 
 // Remove data from disk
-try await storage.remove(key: Self.testCacheKey)
+try await storage.remove(key: cacheKey)
 ```
 
-¹ The tradeoffs of `SQLiteStorageEngine` vs. `DiskStorageEngine` are discussed in the [StorageEngine documentation](https://mergesort.github.io/Bodega/documentation/bodega/using-storageengines), but `SQLiteStorageEngine` is the suggested default because of it's far superior performance, using the same simple API.
+¹ The tradeoffs of `SQLiteStorageEngine` vs. `DiskStorageEngine` are discussed in the [StorageEngine documentation](https://mergesort.github.io/Bodega/documentation/bodega/using-storageengines), but `SQLiteStorageEngine` is the suggested default because of its far superior performance, using the same simple API.
 
 Bodega provides two different instances of `StorageEngine` out of the box, but if you want to build your own all you have to do is conform to the `StorageEngine` protocol. This will allow you to create a `StorageEngine` for any data layer, whether you want to build a `CoreDataStorageEngine`, a `RealmStorageEngine`, a `KeychainStorageEngine`, or even a `StorageEngine` that maps to your API. If you can read, write, or delete data, you can conform to `StorageEngine`.
- 
+
 ```swift
 public protocol StorageEngine: Actor {
-    func write(_ data: Data, key: CacheKey) async throws
-    func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) async throws
+	func write(_ data: Data, key: CacheKey) async throws
+	func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) async throws
 
-    func read(key: CacheKey) async -> Data?
-    func read(keys: [CacheKey]) async -> [Data]
-    func readDataAndKeys(keys: [CacheKey]) async -> [(key: CacheKey, data: Data)]
-    func readAllData() async -> [Data]
-    func readAllDataAndKeys() async -> [(key: CacheKey, data: Data)]
+	func read(key: CacheKey) async throws -> Data?
+	func read(keys: [CacheKey]) async throws -> [Data]
+	func readDataAndKeys(keys: [CacheKey]) async throws -> [(key: CacheKey, data: Data)]
+	func readAllData() async throws -> [Data]
+	func readAllDataAndKeys() async throws -> [(key: CacheKey, data: Data)]
 
-    func remove(key: CacheKey) async throws
-    func remove(keys: [CacheKey]) async throws
-    func removeAllData() async throws
+	func remove(key: CacheKey) async throws
+	func remove(keys: [CacheKey]) async throws
+	func removeAllData() async throws
 
-    func keyExists(_ key: CacheKey) async -> Bool
-    func keyCount() async -> Int
-    func allKeys() async -> [CacheKey]
+	func keyExists(_ key: CacheKey) async throws -> Bool
+	func keysExist(_ keys: [CacheKey]) async throws -> [CacheKey]
+	func keyCount() async throws -> Int
+	func allKeys() async throws -> [CacheKey]
 
-    func createdAt(key: CacheKey) async -> Date?
-    func updatedAt(key: CacheKey) async -> Date?
+	func createdAt(key: CacheKey) async throws -> Date?
+	func updatedAt(key: CacheKey) async throws -> Date?
 }
 ```
 
@@ -91,34 +87,34 @@ public protocol StorageEngine: Actor {
 
 ### ObjectStorage
 
-Bodega is most commonly paired with [Boutique](https://github.com/mergesort/Boutique), but you can also use it as a standalone cache. Any `StorageEngine` can read or write `Data` from your persistence layer, but `ObjectStorage` provides the ability to work with Swift types, as long as they conform to `Codable`. `ObjectStorage` has a very similar API to `DiskStorage`, but with slightly different function names to be more explicit that you're working with objects and not `Data`.
+Bodega is most commonly paired with [Boutique](https://github.com/mergesort/Boutique), but you can also use it as a standalone cache. Any `StorageEngine` can read or write `Data` from your persistence layer, but `ObjectStorage` provides the ability to work with Swift types, as long as they conform to `Codable`. `ObjectStorage` has a very similar API to `StorageEngine`, but with slightly different function names to be more explicit that you're working with objects and not `Data`.
 
 ```swift
 // Initialize an ObjectStorage object
-let storage = ObjectStorage(
-    storage: SQLiteStorageEngine(directory: . documents(appendingPath: "Quotes"))!
+let storage = ObjectStorage<Quote>(
+	storage: SQLiteStorageEngine.default(appendingPath: "Quotes")
 )
 
-let cacheKey = CacheKey("churchill-optimisim")
+let cacheKey = CacheKey("churchill-optimism")
 
 let quote = Quote(
-    id: "winston-churchill-1",
-    text: "I am an optimist. It does not seem too much use being anything else.",
-    author: "Winston Churchill",
-    url: URL(string: "https://redpanda.club/dope-quotes/winston-churchill")
+	id: "winston-churchill-1",
+	text: "I am an optimist. It does not seem too much use being anything else.",
+	author: "Winston Churchill",
+	url: URL(string: "https://redpanda.club/dope-quotes/winston-churchill")
 )
 
 // Store an object
 try await storage.store(quote, forKey: cacheKey)
 
 // Read an object
-let readObject: Quote? = await storage.object(forKey: cacheKey)
+let readObject: Quote? = try await storage.object(forKey: cacheKey)
 
 // Grab all the keys, which at this point will be one key, `cacheKey`.
-let allKeys = await storage.allKeys()
+let allKeys = try await storage.allKeys()
 
-// Verify by calling `keyCount`, both key-related methods are also available on `DiskStorage`.
-await storage.keyCount()
+// Verify by calling `keyCount`, both key-related methods are also available on `StorageEngine`.
+let count = try await storage.keyCount()
 
 // Remove an object
 try await storage.removeObject(forKey: cacheKey)
@@ -162,7 +158,7 @@ Once you have your Swift package set up, adding Bodega as a dependency is as eas
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/mergesort/Bodega.git", .upToNextMajor(from: "1.0.0"))
+	.package(url: "https://github.com/mergesort/Bodega.git", .upToNextMajor(from: "1.0.0"))
 ]
 ```
 
