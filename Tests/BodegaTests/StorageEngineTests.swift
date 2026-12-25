@@ -5,6 +5,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import SQLite
 import Testing
 
 final class StorageEngineTests {
@@ -175,6 +176,72 @@ final class StorageEngineTests {
 		case .disk: #expect(newCreation > created)
 		case .sqlite: #expect(newCreation == created)
 		}
+	}
+
+	@Test
+	func sqliteCreationDatesBelongToEachRecord() async throws {
+		let storage = try #require(SQLiteStorageEngine(directory: self.directory))
+		let single = CacheKey(verbatim: "single")
+		let batched = CacheKey(verbatim: "batched")
+
+		// Creating the table must not decide when its records were created.
+		try await Task.sleep(nanoseconds: 50_000_000)
+		let firstWrite = Date()
+		try await storage.write(Data("original".utf8), key: single)
+		try await storage.write([(key: batched, data: Data("original".utf8))])
+
+		let singleDate = try #require(try await storage.createdAt(key: single))
+		let batchedDate = try #require(try await storage.createdAt(key: batched))
+
+		// SQLite stores dates at millisecond precision.
+		#expect(singleDate.timeIntervalSince(firstWrite) > -0.002)
+		#expect(batchedDate.timeIntervalSince(firstWrite) > -0.002)
+
+		try await Task.sleep(nanoseconds: 10_000_000)
+		try await storage.write([single, batched].map({ (key: $0, data: Data("replacement".utf8)) }))
+
+		let singleDateAfterOverwriting = try await storage.createdAt(key: single)
+		let batchedDateAfterOverwriting = try await storage.createdAt(key: batched)
+
+		#expect(singleDateAfterOverwriting == singleDate)
+		#expect(batchedDateAfterOverwriting == batchedDate)
+	}
+
+	@Test
+	func sqliteOverwritesKeepRecordsInOrder() async throws {
+		let storage = try #require(SQLiteStorageEngine(directory: self.directory))
+		let rows = self.rows(count: 3)
+
+		try await storage.write(rows)
+		try await storage.write([rows[0]])
+		let records = try await storage.readAllDataAndKeys()
+
+		#expect(records.map(\.key) == rows.map(\.key))
+	}
+
+	@Test
+	func sqliteBatchWritesSaveEverythingOrNothing() async throws {
+		let storage = try #require(SQLiteStorageEngine(directory: self.directory))
+		let rows = self.rows(count: 3)
+
+		let connection = try Connection(self.directory.url.appendingPathComponent("data.sqlite3").path)
+		try connection.execute("""
+		CREATE TRIGGER rejectLastRecord BEFORE INSERT ON data WHEN NEW.key = 'key-2'
+		BEGIN SELECT RAISE(ABORT, 'rejected'); END
+		""")
+
+		await #expect(throws: (any Error).self) {
+			try await storage.write(rows)
+		}
+
+		let count = try await storage.keyCount()
+
+		#expect(count == 0)
+
+		try await storage.write([rows[0], rows[1]])
+		let records = try await storage.readAllDataAndKeys()
+
+		#expect(records.map(\.key) == [rows[0].key, rows[1].key])
 	}
 
 	@Test
