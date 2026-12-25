@@ -85,7 +85,7 @@ public actor SQLiteStorageEngine: StorageEngine {
 		guard !dataAndKeys.isEmpty else { return }
 
 		let date = Date()
-		let statement = try self.connection.prepare(Self.writeQuery)
+		let statement = try self.connection.prepare(Self.batchWriteQuery)
 
 		try self.transaction(.immediate) {
 			for (key, data) in dataAndKeys {
@@ -306,15 +306,21 @@ private extension SQLiteStorageEngine {
 		Expressions()
 	}
 
-	/// Updating a record in place keeps its creation date and its position,
-	/// both of which `INSERT OR REPLACE` would lose by deleting the existing row.
+	/// Updates an existing record in place, keeping its creation date.
 	static let writeQuery = """
-	INSERT INTO "data" ("key", "value", "createdAt", "updatedAt") VALUES (?, ?, ?, ?)
+	INSERT INTO "data" ("key", "value", "createdAt", "updatedAt") VALUES (?1, ?2, ?3, ?3)
 	ON CONFLICT ("key") DO UPDATE SET "value" = excluded."value", "updatedAt" = excluded."updatedAt"
 	"""
 
+	/// Replaces existing records in the order of the batch, which reading everything back preserves.
+	/// Replacing a record deletes it, so its creation date has to be carried over.
+	static let batchWriteQuery = """
+	INSERT OR REPLACE INTO "data" ("key", "value", "createdAt", "updatedAt")
+	VALUES (?1, ?2, COALESCE((SELECT "createdAt" FROM "data" WHERE "key" = ?1), ?3), ?3)
+	"""
+
 	static func writeBindings(for data: Data, key: CacheKey, at date: Date) -> [Binding?] {
-		[key.rawValue, data.datatypeValue, date.datatypeValue, date.datatypeValue]
+		[key.rawValue, data.datatypeValue, date.datatypeValue]
 	}
 
 	static func directoryExists(atURL url: URL) -> Bool {
