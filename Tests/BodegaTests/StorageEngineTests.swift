@@ -208,15 +208,21 @@ final class StorageEngineTests {
 	}
 
 	@Test
-	func sqliteOverwritesKeepRecordsInOrder() async throws {
+	func sqliteReadsBatchesInTheOrderTheyWereWritten() async throws {
 		let storage = try #require(SQLiteStorageEngine(directory: self.directory))
 		let rows = self.rows(count: 3)
 
 		try await storage.write(rows)
-		try await storage.write([rows[0]])
-		let records = try await storage.readAllDataAndKeys()
+		try await storage.write(rows[0].data, key: rows[0].key)
+		let updated = try await storage.readAllDataAndKeys()
 
-		#expect(records.map(\.key) == rows.map(\.key))
+		#expect(updated.map(\.key) == rows.map(\.key))
+
+		// Boutique relies on this to restore a store that was replaced with reordered items.
+		try await storage.write(rows.reversed())
+		let reordered = try await storage.readAllDataAndKeys()
+
+		#expect(reordered.map(\.key) == rows.map(\.key).reversed())
 	}
 
 	@Test
