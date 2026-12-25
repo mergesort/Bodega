@@ -167,6 +167,7 @@ public actor DiskStorageEngine: StorageEngine {
 			)
 
 			let fileOnlyKeys = directoryContents.lazy.filter({ !$0.hasDirectoryPath }).map(\.lastPathComponent)
+				.filter({ !Self.isSystemFile($0) })
 
 			return fileOnlyKeys.map(CacheKey.init(verbatim:))
 		} catch let error where Self.isMissingFile(error) {
@@ -233,6 +234,14 @@ private extension DiskStorageEngine {
 		var isDirectory: ObjCBool = true
 
 		return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+	}
+
+	/// Whether a file was left in the directory by the system rather than written for a key.
+	///
+	/// Foundation writes atomically by renaming a temporary file, which stays behind if the app exits first.
+	/// Finder adds a `.DS_Store` to folders that people open.
+	static func isSystemFile(_ filename: String) -> Bool {
+		filename.hasPrefix(".dat.nosync") || filename == ".DS_Store"
 	}
 
 	static func isMissingFile(_ error: any Error) -> Bool {
