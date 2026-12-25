@@ -68,12 +68,8 @@ final class StorageEngineTests {
 		let selected = try await storage.read(keys: keys)
 		let selectedRecords = try await storage.readDataAndKeys(keys: keys)
 
-		if engine == .disk {
-			#expect(selected == subset.map(\.data))
-			#expect(selectedRecords.map(\.key) == subset.map(\.key))
-		}
-
-		#expect(self.sorted(selected) == self.sorted(subset.map(\.data)))
+		#expect(selected == subset.map(\.data))
+		#expect(selectedRecords.map(\.key) == subset.map(\.key))
 
 		let allData = try await storage.readAllData()
 
@@ -90,6 +86,19 @@ final class StorageEngineTests {
 		#expect(updatedCount == rows.count)
 
 		self.expectRecords(try await storage.readAllDataAndKeys(), equalTo: replacements)
+	}
+
+	@Test(arguments: Engine.allCases)
+	func batchQueriesReturnTheKeysTheyWereGiven(_ engine: Engine) async throws {
+		let storage = try self.makeStorage(for: engine)
+		let keys = [CacheKey("hashed"), CacheKey(url: URL(string: "https://redpanda.club")!), CacheKey(verbatim: "verbatim")]
+
+		try await storage.write(keys.map({ (key: $0, data: Data($0.value.utf8)) }))
+		let existing = try await storage.keysExist(keys + [CacheKey("missing")])
+		let records = try await storage.readDataAndKeys(keys: keys)
+
+		#expect(existing == keys)
+		#expect(records.map(\.key) == keys)
 	}
 
 	@Test(arguments: Engine.allCases)
@@ -242,6 +251,25 @@ final class StorageEngineTests {
 		let records = try await storage.readAllDataAndKeys()
 
 		#expect(records.map(\.key) == [rows[0].key, rows[1].key])
+	}
+
+	@Test
+	func sqliteBatchRemovalsRemoveEverythingOrNothing() async throws {
+		let storage = try self.makeStorage(for: .sqlite)
+		let rows = self.rows(count: 3)
+
+		try await storage.write(rows)
+		let connection = try Connection(self.directory.url.appendingPathComponent("data.sqlite3").path)
+		try connection.execute("""
+		CREATE TRIGGER keepLastRecord BEFORE DELETE ON data WHEN OLD.key = 'key-2'
+		BEGIN SELECT RAISE(ABORT, 'rejected'); END
+		""")
+
+		await #expect(throws: (any Error).self) {
+			try await storage.remove(keys: rows.map(\.key))
+		}
+
+		self.expectRecords(try await storage.readAllDataAndKeys(), equalTo: rows)
 	}
 
 	@Test
