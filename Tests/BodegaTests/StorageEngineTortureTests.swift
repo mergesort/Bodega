@@ -153,7 +153,7 @@ extension StorageEngineTortureTests {
 
 		static let rejectedKey = CacheKey(verbatim: "rejected")
 
-		/// Records in the order their keys were first written.
+		/// Records in the order that SQLite reads them back.
 		private(set) var records: [Record] = []
 
 		subscript(key: Int) -> Record? {
@@ -168,6 +168,17 @@ extension StorageEngineTortureTests {
 				self.records[index].updated = time
 			} else {
 				self.records.append(Record(key: key, data: data, created: time, updated: time))
+			}
+		}
+
+		/// A batch moves the records it overwrites to the end, in the order of the batch.
+		mutating func writeBatch(_ records: [(key: Int, value: UInt8)], during time: ClosedRange<Date>) {
+			for (key, value) in records {
+				self.write(value, key: key, during: time)
+
+				if let index = self.records.firstIndex(where: { $0.key == key }) {
+					self.records.append(self.records.remove(at: index))
+				}
 			}
 		}
 
@@ -279,11 +290,7 @@ private extension StorageEngineTortureTests {
 
 		case .writeBatch(let records):
 			try await storage.write(records.map({ (key: Model.keys[$0.key], data: Model.data(for: $0.value)) }))
-			let end = Date()
-
-			for record in records {
-				model.write(record.value, key: record.key, during: start...end)
-			}
+			model.writeBatch(records, during: start...Date())
 
 		case .failedBatch(let records):
 			// Disk saves a batch one file at a time, so only SQLite promises to undo the part before a failure.
