@@ -113,12 +113,7 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// - Returns: An array of `[Data]` stored on disk if the `CacheKey`s exist,
 	/// and an `[]` if there is no `Data` matching the `keys` passed in.
 	public func read(keys: [CacheKey]) async throws -> [Data] {
-		let query = Self.storageTable.select(Self.expressions.dataRow)
-			.where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
-			.limit(keys.count)
-
-		return try self.connection.prepareRowIterator(query)
-			.map({ try $0.get(Self.expressions.dataRow) })
+		return try self.readDataAndKeys(keys: keys).map(\.data)
 	}
 
 	/// This method returns the ``CacheKey`` and `Data` together in an array of `[(CacheKey, Data)]`
@@ -132,16 +127,16 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// and an empty array if there are no `Data` items matching the `keys` passed in.
 	/// - Throws: A query or row decoding error if the read fails.
 	public func readDataAndKeys(keys: [CacheKey]) throws -> [(key: CacheKey, data: Data)] {
-		let query = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
-			.where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
-			.limit(keys.count)
+		let statement = try self.connection.prepare("SELECT \"value\" FROM \"data\" WHERE \"key\" = ?")
+		var dataAndKeys: [(key: CacheKey, data: Data)] = []
 
-		return try self.connection.prepareRowIterator(query).map({ row in
-			(
-				key: CacheKey(verbatim: try row.get(Self.expressions.keyRow)),
-				data: try row.get(Self.expressions.dataRow)
-			)
-		})
+		try self.transaction(.deferred) {
+			for key in keys where try statement.bind(key.rawValue).step() {
+				dataAndKeys.append((key: key, data: Data.fromDatatypeValue(statement.row[0])))
+			}
+		}
+
+		return dataAndKeys
 	}
 
 	/// Reads all the `[Data]` located in the database.
@@ -188,11 +183,13 @@ public actor SQLiteStorageEngine: StorageEngine {
 	public func remove(keys: [CacheKey]) throws {
 		guard !keys.isEmpty else { return }
 
-		let deleteQuery = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
-			.where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
-			.limit(keys.count)
+		let statement = try self.connection.prepare("DELETE FROM \"data\" WHERE \"key\" = ?")
 
-		try self.connection.run(deleteQuery.delete())
+		try self.transaction(.immediate) {
+			for key in keys {
+				try statement.run(key.rawValue)
+			}
+		}
 	}
 
 	/// Removes all the `Data` items from the database.
@@ -222,12 +219,16 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// - Parameter keys: The list of keys to check for existence.
 	/// - Returns: An array of keys that exist. This value is always a subset of the `keys` passed in.
 	public func keysExist(_ keys: [CacheKey]) async throws -> [CacheKey] {
-		let query = Self.storageTable
-			.select(Self.expressions.keyRow)
-			.filter(keys.map(\.rawValue).contains(Self.expressions.keyRow))
+		let statement = try self.connection.prepare("SELECT 1 FROM \"data\" WHERE \"key\" = ?")
+		var existingKeys: [CacheKey] = []
 
-		return try self.connection.prepareRowIterator(query)
-			.map({ CacheKey(verbatim: try $0.get(Self.expressions.keyRow)) })
+		try self.transaction(.deferred) {
+			for key in keys where try statement.bind(key.rawValue).step() {
+				existingKeys.append(key)
+			}
+		}
+
+		return existingKeys
 	}
 
 	/// Iterates through the database to find the total number of `Data` items.

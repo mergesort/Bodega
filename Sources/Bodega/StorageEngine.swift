@@ -99,11 +99,14 @@ extension StorageEngine {
 	/// - Parameter keys: The list of keys to check for existence.
 	/// - Returns: An array of keys that exist. This value is always a subset of the `keys` passed in.
 	public func keysExist(_ keys: [CacheKey]) async throws -> [CacheKey] {
-		let allKeys = try await self.allKeys()
+		var existingKeys: [CacheKey] = []
 
-		let keySet = Set(allKeys)
+		// A key returned by `allKeys()` isn't equal to the hashed key it was stored with, so ask about each key directly.
+		for key in keys where try await self.keyExists(key) {
+			existingKeys.append(key)
+		}
 
-		return keys.filter({ keySet.contains($0) })
+		return existingKeys
 	}
 
 	/// Read the number of keys located in the ``StorageEngine``.

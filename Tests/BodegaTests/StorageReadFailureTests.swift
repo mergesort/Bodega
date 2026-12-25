@@ -52,7 +52,7 @@ struct StorageReadFailureTests {
 	}
 
 	@Test
-	func sqliteFullReadsExceedTheSQLParameterLimit() async throws {
+	func sqliteBatchesExceedTheSQLParameterLimit() async throws {
 		let directory = FileManager.Directory.temporary(appendingPath: "SQLiteFullReads-\(UUID())")
 
 		defer {
@@ -91,6 +91,23 @@ struct StorageReadFailureTests {
 		#expect(records.count == rowCount)
 		#expect(Set(allObjects) == Set(0..<rowCount))
 		#expect(Set(keyedObjects.map(\.object)) == Set(0..<rowCount))
+
+		let keys = (0..<rowCount).map({ CacheKey(verbatim: String($0)) })
+		let selected = try await storage.read(keys: keys)
+		let existing = try await storage.keysExist(keys)
+
+		#expect(selected.count == rowCount)
+		#expect(existing.count == rowCount)
+
+		try await storage.remove(keys: keys)
+		let remaining = try await storage.keyCount()
+
+		#expect(remaining == 0)
+
+		try await storage.write(keys.map({ (key: $0, data: Data("1".utf8)) }))
+		let rewritten = try await storage.keyCount()
+
+		#expect(rewritten == rowCount)
 	}
 
 	@Test
