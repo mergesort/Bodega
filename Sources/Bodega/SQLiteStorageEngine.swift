@@ -74,23 +74,7 @@ public actor SQLiteStorageEngine: StorageEngine {
 	///   - data: The `Data` being stored to disk.
 	///   - key: A ``CacheKey`` for matching `Data`.
 	public func write(_ data: Data, key: CacheKey) throws {
-		let values = [
-			Self.expressions.keyRow <- key.rawValue,
-			Self.expressions.dataRow <- data,
-			Self.expressions.updatedAtRow <- Date()
-		]
-
-		if try self.keyExists(key) {
-			try self.connection.run(
-				Self.storageTable
-					.filter(Self.expressions.keyRow == key.rawValue)
-					.update(values)
-			)
-		} else {
-			try self.connection.run(
-				Self.storageTable.insert(values)
-			)
-		}
+		try self.connection.run(Self.writeQuery, Self.writeBindings(for: data, key: key, at: Date()))
 	}
 
 	/// Writes an array of `Data` items to the database with their associated ``CacheKey`` from the tuple.
@@ -100,17 +84,14 @@ public actor SQLiteStorageEngine: StorageEngine {
 	public func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) throws {
 		guard !dataAndKeys.isEmpty else { return }
 
-		let values = dataAndKeys.map({ item in
-			[
-				Self.expressions.keyRow <- item.key.rawValue,
-				Self.expressions.dataRow <- item.data,
-				Self.expressions.updatedAtRow <- Date()
-			]
-		})
+		let date = Date()
+		let statement = try self.connection.prepare(Self.batchWriteQuery)
 
-		try self.connection.run(
-			Self.storageTable.insertMany(or: .replace, values)
-		)
+		try self.transaction(.immediate) {
+			for (key, data) in dataAndKeys {
+				try statement.run(Self.writeBindings(for: data, key: key, at: date))
+			}
+		}
 	}
 
 	/// Reads `Data` from disk based on the associated ``CacheKey``.
@@ -300,12 +281,45 @@ public actor SQLiteStorageEngine: StorageEngine {
 // MARK: Private
 
 private extension SQLiteStorageEngine {
+	/// Runs `block` in a transaction, so that all of its changes are saved or none are.
+	///
+	/// SQLite may already have rolled back after an error such as a full disk. `Connection.transaction` then
+	/// throws its own failed rollback in place of that error, so we run the transaction here to report the cause.
+	func transaction(_ mode: Connection.TransactionMode, block: () throws -> Void) throws {
+		try self.connection.execute("BEGIN \(mode.rawValue) TRANSACTION")
+
+		do {
+			try block()
+			try self.connection.execute("COMMIT TRANSACTION")
+		} catch {
+			try? self.connection.execute("ROLLBACK TRANSACTION")
+			throw error
+		}
+	}
+
 	static var storageTable: Table {
 		Table("data")
 	}
 
 	static var expressions: Expressions {
 		Expressions()
+	}
+
+	/// Updates an existing record in place, keeping its creation date.
+	static let writeQuery = """
+	INSERT INTO "data" ("key", "value", "createdAt", "updatedAt") VALUES (?1, ?2, ?3, ?3)
+	ON CONFLICT ("key") DO UPDATE SET "value" = excluded."value", "updatedAt" = excluded."updatedAt"
+	"""
+
+	/// Replaces existing records in the order of the batch, which reading everything back preserves.
+	/// Replacing a record deletes it, so its creation date has to be carried over.
+	static let batchWriteQuery = """
+	INSERT OR REPLACE INTO "data" ("key", "value", "createdAt", "updatedAt")
+	VALUES (?1, ?2, COALESCE((SELECT "createdAt" FROM "data" WHERE "key" = ?1), ?3), ?3)
+	"""
+
+	static func writeBindings(for data: Data, key: CacheKey, at date: Date) -> [Binding?] {
+		[key.rawValue, data.datatypeValue, date.datatypeValue]
 	}
 
 	static func directoryExists(atURL url: URL) -> Bool {
