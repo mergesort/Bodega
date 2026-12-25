@@ -123,6 +123,31 @@ struct StorageReadFailureTests {
 		#expect(contents == bytes)
 	}
 
+	@Test(arguments: [".dat.nosync51C.3dT7Wv", ".DS_Store"])
+	func diskIgnoresFilesLeftByTheSystem(_ filename: String) async throws {
+		let directory = FileManager.Directory.temporary(appendingPath: "DiskSystemFiles-\(UUID())")
+
+		defer {
+			try? FileManager.default.removeItem(at: directory.url)
+		}
+
+		let engine = DiskStorageEngine(directory: directory)
+		let storage = ObjectStorage<TestObject>(storage: engine)
+		let key = CacheKey(verbatim: ".saved")
+		let object = TestObject(value: "saved")
+
+		try await storage.store(object, forKey: key)
+		try Data("{\"val".utf8).write(to: directory.url.appendingPathComponent(filename))
+
+		let keys = try await engine.allKeys()
+		let count = try await engine.keyCount()
+		let objects = try await storage.allObjects()
+
+		#expect(keys == [key])
+		#expect(count == 1)
+		#expect(objects == [object])
+	}
+
 	@Test
 	func diskCollectionReadPropagatesAnIndividualReadFailure() async throws {
 		let directory = FileManager.Directory.temporary(appendingPath: "DiskItemReadFailures-\(UUID())")
