@@ -67,6 +67,10 @@ extension StorageEngine {
 	/// - Parameters:
 	///   - keys: A `[CacheKey]` for matching multiple `Data` items.
 	public func remove(keys: [CacheKey]) async throws {
+		if let error = self.batchKeyError(for: keys) {
+			throw error
+		}
+
 		for key in keys {
 			try await self.remove(key: key)
 		}

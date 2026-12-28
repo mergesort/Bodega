@@ -85,6 +85,8 @@ public actor ObjectStorage<Object: Codable> {
 	/// and an empty array if there are no `Object`s matching the `keys` passed in.
 	/// - Throws: The underlying storage or decoding error if the read fails.
 	public func objectsAndKeys(keys: [CacheKey]) async throws -> [(key: CacheKey, object: Object)] {
+		guard self.storage.batchKeyError(for: keys) == nil else { return [] }
+
 		var objectsAndKeys: [(key: CacheKey, object: Object)] = []
 
 		for key in keys {
@@ -135,6 +137,10 @@ public actor ObjectStorage<Object: Codable> {
 	/// - Parameters:
 	///   - keys: A `[CacheKey]` for matching multiple `Object`s.
 	public func removeObject(forKeys keys: [CacheKey]) async throws {
+		if let error = self.storage.batchKeyError(for: keys) {
+			throw error
+		}
+
 		for key in keys {
 			try await self.storage.remove(key: key)
 		}

@@ -31,6 +31,8 @@ import SQLite
 /// specific SQLite errors, so for simplicity I've made the initializer return an optional ``SQLiteStorageEngine``.
 ///
 /// Reads throw if a query fails or a row can't be decoded.
+/// SQLite.swift truncates text at U+0000. Writes and removals throw ``KeyError/embeddedNUL``
+/// for these keys. Queries with any such key return no matches.
 public actor SQLiteStorageEngine: StorageEngine {
 	private let connection: Connection
 
@@ -74,6 +76,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	///   - data: The `Data` being stored to disk.
 	///   - key: A ``CacheKey`` for matching `Data`.
 	public func write(_ data: Data, key: CacheKey) throws {
+		guard Self.isValidKey(key) else { throw KeyError.embeddedNUL }
+
 		let values = [
 			Self.expressions.keyRow <- key.rawValue,
 			Self.expressions.dataRow <- data,
@@ -99,6 +103,7 @@ public actor SQLiteStorageEngine: StorageEngine {
 	///   multiple `Data` items with their associated keys at once.
 	public func write(_ dataAndKeys: [(key: CacheKey, data: Data)]) throws {
 		guard !dataAndKeys.isEmpty else { return }
+		guard dataAndKeys.allSatisfy({ Self.isValidKey($0.key) }) else { throw KeyError.embeddedNUL }
 
 		let values = dataAndKeys.map({ item in
 			[
@@ -118,6 +123,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	///   - key: A ``CacheKey`` for matching `Data`.
 	/// - Returns: The `Data` stored if it exists, nil if there is no `Data` stored for the `CacheKey`.
 	public func read(key: CacheKey) throws -> Data? {
+		guard Self.isValidKey(key) else { return nil }
+
 		let query = Self.storageTable
 			.select(Self.expressions.dataRow)
 			.filter(Self.expressions.keyRow == key.rawValue)
@@ -132,6 +139,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// - Returns: An array of `[Data]` stored on disk if the `CacheKey`s exist,
 	/// and an `[]` if there is no `Data` matching the `keys` passed in.
 	public func read(keys: [CacheKey]) async throws -> [Data] {
+		guard keys.allSatisfy(Self.isValidKey) else { return [] }
+
 		let query = Self.storageTable.select(Self.expressions.dataRow)
 			.where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
 			.limit(keys.count)
@@ -151,6 +160,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// and an empty array if there are no `Data` items matching the `keys` passed in.
 	/// - Throws: A query or row decoding error if the read fails.
 	public func readDataAndKeys(keys: [CacheKey]) throws -> [(key: CacheKey, data: Data)] {
+		guard keys.allSatisfy(Self.isValidKey) else { return [] }
+
 		let query = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
 			.where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
 			.limit(keys.count)
@@ -196,6 +207,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// - Parameters:
 	///   - key: A ``CacheKey`` for finding the `Data` to remove.
 	public func remove(key: CacheKey) throws {
+		guard Self.isValidKey(key) else { throw KeyError.embeddedNUL }
+
 		let deleteQuery = Self.storageTable.filter(Self.expressions.keyRow == key.rawValue)
 
 		try self.connection.run(deleteQuery.delete())
@@ -206,6 +219,7 @@ public actor SQLiteStorageEngine: StorageEngine {
 	///   - keys: A `[CacheKey]` for matching multiple `Data` items to remove.
 	public func remove(keys: [CacheKey]) throws {
 		guard !keys.isEmpty else { return }
+		guard keys.allSatisfy(Self.isValidKey) else { throw KeyError.embeddedNUL }
 
 		let deleteQuery = Self.storageTable.select(Self.expressions.keyRow, Self.expressions.dataRow)
 			.where(keys.map(\.rawValue).contains(Self.expressions.keyRow))
@@ -229,6 +243,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// - Parameter key: The key to check for existence.
 	/// - Returns: If the key exists the function returns true, false if it does not.
 	public func keyExists(_ key: CacheKey) throws -> Bool {
+		guard Self.isValidKey(key) else { return false }
+
 		let query = Self.storageTable
 			.select(Self.expressions.keyRow)
 			.filter(Self.expressions.keyRow == key.rawValue)
@@ -241,6 +257,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// - Parameter keys: The list of keys to check for existence.
 	/// - Returns: An array of keys that exist. This value is always a subset of the `keys` passed in.
 	public func keysExist(_ keys: [CacheKey]) async throws -> [CacheKey] {
+		guard keys.allSatisfy(Self.isValidKey) else { return [] }
+
 		let query = Self.storageTable
 			.select(Self.expressions.keyRow)
 			.filter(keys.map(\.rawValue).contains(Self.expressions.keyRow))
@@ -274,6 +292,8 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// - Returns: The creation date of the `Data` on disk if it exists,
 	/// or `nil` if there is no `Data` stored for the ``CacheKey``.
 	public func createdAt(key: CacheKey) throws -> Date? {
+		guard Self.isValidKey(key) else { return nil }
+
 		let query = Self.storageTable
 			.select(Self.expressions.createdAtRow)
 			.filter(Self.expressions.keyRow == key.rawValue)
@@ -288,12 +308,28 @@ public actor SQLiteStorageEngine: StorageEngine {
 	/// - Returns: The modification date of the `Data` on disk if it exists,
 	/// or `nil` if there is no `Data` stored for the ``CacheKey``.
 	public func updatedAt(key: CacheKey) throws -> Date? {
+		guard Self.isValidKey(key) else { return nil }
+
 		let query = Self.storageTable
 			.select(Self.expressions.updatedAtRow)
 			.filter(Self.expressions.keyRow == key.rawValue)
 			.limit(1)
 
 		return try self.connection.pluck(query)?.get(Self.expressions.updatedAtRow)
+	}
+}
+
+// MARK: StorageEngine
+
+extension StorageEngine {
+	// Validate before per-key loops can return partial results or remove part of a batch.
+	nonisolated func batchKeyError(for keys: [CacheKey]) -> (any Error)? {
+		guard self is SQLiteStorageEngine else { return nil }
+		guard keys.allSatisfy(SQLiteStorageEngine.isValidKey) else {
+			return SQLiteStorageEngine.KeyError.embeddedNUL
+		}
+
+		return nil
 	}
 }
 
@@ -306,6 +342,12 @@ private extension SQLiteStorageEngine {
 
 	static var expressions: Expressions {
 		Expressions()
+	}
+
+	static func isValidKey(_ key: CacheKey) -> Bool {
+		// withUTF8 scans contiguous bytes and was faster than .utf8.contains(0) in benchmarks.
+		var value = key.rawValue
+		return value.withUTF8({ !$0.contains(0) })
 	}
 
 	static func directoryExists(atURL url: URL) -> Bool {
